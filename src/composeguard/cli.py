@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import sys
@@ -51,12 +52,36 @@ def _supports_color(mode: str) -> bool:
     return sys.stdout.isatty()
 
 
+_MAX_FIELD_CHARS = 500
+
+
+def _safe(text: str) -> str:
+    """Make untrusted text safe to print on one line.
+
+    Service names, paths and values come from the file being checked. Raw
+    newlines would let it forge output (including CI workflow commands), and
+    raw escape codes would let it drive the terminal.
+    """
+    if len(text) > _MAX_FIELD_CHARS:
+        text = text[:_MAX_FIELD_CHARS] + "…"
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text
+    )
+
+
+def _print_error(path: Path, message: str) -> None:
+    text = " ".join(message.split())
+    print(f"composeguard: error: {_safe(str(path))}: {_safe(text)}", file=sys.stderr)
+
+
 def _format_finding(path: Path, finding: Finding, *, use_color: bool) -> str:
     severity_str = f"{finding.severity.value.upper():<8}"
     if use_color:
         severity_str = f"{_SEVERITY_COLOR[finding.severity]}{severity_str}{_RESET}"
-    location = f"{path}::{finding.service}" if finding.service else str(path)
-    return f"{severity_str} {location}  {finding.rule_id}  {finding.message}"
+    location = _safe(str(path))
+    if finding.service:
+        location += f"::{_safe(finding.service)}"
+    return f"{severity_str} {location}  {finding.rule_id}  {_safe(finding.message)}"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -99,6 +124,9 @@ def main(argv: list[str] | None = None) -> int:
     threshold = Severity(args.fail_on)
     use_color = _supports_color(args.color)
     ignored: set[str] = set().union(*args.ignore)
+    # Escape what the output encoding can't represent instead of crashing.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
 
     worst = Severity.LOW
     total = 0
@@ -109,7 +137,13 @@ def main(argv: list[str] | None = None) -> int:
             findings = analyze_file(path)
         except (OSError, ValueError) as exc:
             # One unreadable file shouldn't hide findings in the others.
-            print(f"composeguard: error: {path}: {exc}", file=sys.stderr)
+            _print_error(path, str(exc))
+            errors += 1
+            continue
+        except Exception as exc:
+            # A bug in a rule must not look like "insecure" (exit 1) or stop
+            # the remaining files from being checked.
+            _print_error(path, f"internal error ({type(exc).__name__}); please report this")
             errors += 1
             continue
         kept = [f for f in findings if f.rule_id not in ignored]

@@ -16,7 +16,7 @@ GitHub and forums and rarely audit them.
 - Permissive `device_cgroup_rules` (`a *:* rwm`)
 - AppArmor, seccomp, or SELinux disabled via `security_opt`
 - Missing `read_only`, missing `no-new-privileges:true`
-- Unpinned images (`:latest`, no digest)
+- Unpinned images (`:latest` or no tag)
 - Secrets pasted inline in environment variables or `build.args` — including token-shape detection (GitHub/AWS/Slack/GitLab tokens, JWTs, PEM keys) regardless of the variable name, and passwords embedded in URLs (`postgres://user:pass@db`)
 - Ports published on all interfaces (IPv4 `0.0.0.0` and IPv6 `::`)
 - Missing CPU/memory limits, OOM killer disabled, logging driver `none`
@@ -101,7 +101,7 @@ Exit codes, for CI gates:
 |---|---|
 | `0` | no finding at or above `--fail-on` |
 | `1` | at least one finding at or above `--fail-on` (default: `high`, which also fails on `critical`) |
-| `2` | a file could not be analyzed (missing, unreadable, invalid YAML) — other files are still checked |
+| `2` | a file could not be analyzed (missing, unreadable, invalid YAML, or no services to check) — other files are still checked |
 
 Severity is colored when stdout is a TTY (override with
 `--color always|never`; honors `NO_COLOR`).

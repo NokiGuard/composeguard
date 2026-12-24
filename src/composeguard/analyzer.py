@@ -3,9 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from composeguard.checks import ALL_CHECKS
+from composeguard.checks import ALL_CHECKS, ALL_PROJECT_CHECKS
+from composeguard.loader import load_compose
 
 # Finding/Severity are re-exported for backwards compatibility: `analyzer` was
 # the original home of the whole engine, and cli.py / tests / external callers
@@ -23,40 +22,58 @@ MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB hard cap on input size
 
 def _read_compose(path: Path) -> dict[str, Any]:
     if not path.is_file():
-        raise FileNotFoundError(f"Not a file: {path}")
-    size = path.stat().st_size
-    if size > MAX_FILE_BYTES:
-        raise ValueError(f"File too large ({size} bytes; limit {MAX_FILE_BYTES}).")
+        raise FileNotFoundError("not a file, or does not exist")
+    # Bounded read rather than trusting stat(): the file may be growing.
+    with path.open("rb") as fh:
+        raw = fh.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError(f"File too large (limit {MAX_FILE_BYTES} bytes).")
     try:
-        with path.open("r", encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
+        text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(f"File is not valid UTF-8 ({exc.reason}).") from exc
-    except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML: {exc}") from exc
-    except RecursionError as exc:
-        # PyYAML's composer recurses per nesting level; a 1 MiB file of '['
-        # blows the stack before the size cap can help.
-        raise ValueError("YAML nesting too deep.") from exc
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise ValueError("Compose root must be a mapping.")
-    return data
+    return load_compose(text)
+
+
+def _services(data: dict[str, Any]) -> dict[Any, dict[str, Any]]:
+    """Return the services, or raise: a file with nothing to check isn't clean."""
+    if "services" not in data:
+        if data.get("include"):
+            raise ValueError(
+                "Only 'include:' found, which is not followed; analyze the included files directly."
+            )
+        raise ValueError("No 'services:' section found, so nothing was checked.")
+    services = data["services"]
+    if not isinstance(services, dict):
+        raise ValueError("'services' must be a mapping of service names.")
+    if not services:
+        raise ValueError("'services' is empty, so nothing was checked.")
+    for name, svc in services.items():
+        if not isinstance(svc, dict):
+            raise ValueError(f"Service {str(name)!r} must be a mapping.")
+    return services
+
+
+# --- orchestration ----------------------------------------------------------
+
+# Not applied to pre_start steps. A step inherits whatever it doesn't declare,
+# so a missing setting on the step says nothing; and running a short-lived
+# init step as root (to chown a volume) is what the feature is for.
+_SKIPPED_FOR_STEPS = frozenset({"CG006", "CG007", "CG008", "CG011", "CG050"})
 
 
 def analyze_file(path: Path) -> list[Finding]:
-    """Analyze a docker-compose file. Pure-stdlib + safe_load; no network, no shell."""
-    data = _read_compose(path)
-    services = data.get("services") or {}
-    if not isinstance(services, dict):
-        return []
+    """Analyze a docker-compose file. No network, no shell.
 
+    Raises OSError or ValueError when the file can't be read or has no services.
+    """
+    data = _read_compose(path)
     findings: list[Finding] = []
-    for name, raw in services.items():
-        if not isinstance(raw, dict):
-            continue
-        findings.extend(_check_service(str(name), raw))
+    for name, svc in _services(data).items():
+        findings.extend(_check_service(str(name), svc))
+        findings.extend(_check_pre_start(str(name), svc))
+    for check in ALL_PROJECT_CHECKS:
+        findings.extend(check(data))
     return findings
 
 
@@ -65,3 +82,17 @@ def _check_service(name: str, svc: dict[str, Any]) -> list[Finding]:
     for check in ALL_CHECKS:
         out.extend(check(name, svc))
     return out
+
+
+def _check_pre_start(name: str, svc: dict[str, Any]) -> list[Finding]:
+    """Check init containers, which accept the same settings as a service."""
+    steps = svc.get("pre_start")
+    if not isinstance(steps, list):
+        return []
+    return [
+        finding
+        for index, step in enumerate(steps)
+        if isinstance(step, dict)
+        for finding in _check_service(f"{name}.pre_start[{index}]", step)
+        if finding.rule_id not in _SKIPPED_FOR_STEPS
+    ]

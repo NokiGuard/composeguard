@@ -21,7 +21,11 @@ _SECRET_REF_SUFFIX = re.compile(r"(?i)_(file|path|dir)$")
 _FLAG_VALUES = frozenset({"true", "false", "yes", "no", "on", "off"})
 
 # scheme://user:password@host with a literal (non-interpolated) password.
-_URL_CREDENTIALS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:(?!\$)[^/\s@]+@")
+# The lookbehind pins the match to the start of the scheme; without it a long
+# run of letters is rescanned from every position (quadratic).
+_URL_CREDENTIALS = re.compile(
+    r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:(?!\$)[^/\s@]+@"
+)
 
 # Known token shapes. A value matching one of these is a confirmed-format
 # credential regardless of what the key is called — graded above the
@@ -30,7 +34,15 @@ _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GitHub token", re.compile(r"^gh[pousr]_[A-Za-z0-9]{20,}")),
     ("GitHub token", re.compile(r"^github_pat_[A-Za-z0-9_]{20,}")),
     ("AWS access key ID", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")),
-    ("API secret key", re.compile(r"^sk-[A-Za-z0-9_-]{20,}")),
+    # Vendor-prefixed, or one unbroken run containing a digit — so hyphenated
+    # names like 'sk-learn-model-server-production' don't match.
+    (
+        "API secret key",
+        re.compile(
+            r"^sk-(?:(?:proj|ant|or|svcacct|admin)-[A-Za-z0-9_-]{20,}"
+            r"|(?=[A-Za-z]*[0-9])[A-Za-z0-9]{20,})"
+        ),
+    ),
     ("Slack token", re.compile(r"^xox[abposr]-")),
     ("GitLab token", re.compile(r"^glpat-[A-Za-z0-9_-]{20,}")),
     ("JWT", re.compile(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")),
@@ -69,6 +81,7 @@ def _looks_like_secret_key(key: str, value: str) -> bool:
 
 def _is_placeholder(value: str) -> bool:
     # ${VAR} and $VAR interpolations are resolved by compose, not literals.
+    # (${VAR:-default} never gets here: the loader substitutes the default.)
     # This also skips literal values that happen to start with '$' (e.g.
     # bcrypt hashes) — accepted tradeoff to avoid noisy false positives.
     return not value or value.startswith("$")
@@ -107,7 +120,8 @@ def _check_env_secrets(name: str, svc: dict[str, Any]) -> list[Finding]:
                 Finding(
                     "CG030",
                     Severity.MEDIUM,
-                    f"env var {k!r} looks like a secret with an inline value (use secrets/.env)",
+                    f"env var {k!r} looks like a secret with an inline or default value "
+                    "(use secrets/.env)",
                     name,
                 )
             )
