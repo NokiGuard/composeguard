@@ -72,7 +72,7 @@ uv export --frozen --format requirements-txt --no-emit-project --no-default-grou
 uv run pip-audit --strict -r runtime-reqs.txt
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint → typecheck → test → bandit → pip-audit; CodeQL runs separately. Pre-commit (`.pre-commit-config.yaml`) wires the same checks plus gitleaks.
+CI (`.github/workflows/ci.yml`) runs lint → typecheck → test → bandit → pip-audit on Python 3.12–3.14, for PRs, `main`, `v*` tags and weekly; CodeQL runs separately. Pre-commit (`.pre-commit-config.yaml`) runs ruff, mypy and bandit from the project environment (so versions match `uv.lock`), plus gitleaks. It does not run the tests or pip-audit.
 
 ## Architecture
 
@@ -138,7 +138,7 @@ Two install paths, both pinned to a tag:
 - `pipx install "git+https://github.com/NokiGuard/composeguard.git@vX.Y.Z"`
 - `curl -fsSL https://raw.githubusercontent.com/NokiGuard/composeguard/vX.Y.Z/scripts/install.sh | sh` (script tries `uv tool install`, falls back to `pipx`)
 
-When cutting a release, three files must agree on the version, then push the tag:
+When cutting a release, these must agree on the version (`tests/test_release.py` checks 1–4), then push the tag:
 
 1. `[project].version` in `pyproject.toml`
 2. `__version__` in `src/composeguard/__init__.py`
@@ -146,4 +146,4 @@ When cutting a release, three files must agree on the version, then push the tag
 4. the documented install URLs in `README.md` (the `@vX.Y.Z` and `/vX.Y.Z/` parts)
 5. run `uv lock` so `uv.lock` reflects the new project version
 
-Then `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`. CI will build on the tag; create a release with `gh release create vX.Y.Z --generate-notes`.
+Then `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`. CI runs on the tag and checks that it matches the package version; once it is green, create a release with `gh release create vX.Y.Z --generate-notes`.
