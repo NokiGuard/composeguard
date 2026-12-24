@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+
+
+class DefaultedStr(str):
+    """A string that contains the default of a ${VAR:-default}."""
+
+    __slots__ = ()
 
 
 def scalar_str(value: object) -> str | None:
@@ -43,6 +50,8 @@ def resolve_defaults(value: str) -> str:
     an empty default) has no value we can know, and is reduced to a plain
     ${VAR} so that its ':' can't be mistaken for a separator. '$$' is Compose's
     escape for a literal '$' and is left alone.
+
+    The result is a DefaultedStr when a default was substituted.
     """
     if "${" not in value:
         return value
@@ -50,6 +59,7 @@ def resolve_defaults(value: str) -> str:
     frames: list[tuple[str, str]] = []
     buffers: list[list[str]] = [[]]
     pos = 0
+    defaulted = False
     for match in _INTERPOLATION.finditer(value):
         buffers[-1].append(value[pos : match.start()])
         pos = match.end()
@@ -61,10 +71,41 @@ def resolve_defaults(value: str) -> str:
         elif match["close"] and frames:
             name, op = frames.pop()
             body = "".join(buffers.pop())
-            buffers[-1].append(body if body and op in {"-", ":-"} else f"${{{name}}}")
+            if body and op in {"-", ":-"}:
+                defaulted = True
+                buffers[-1].append(body)
+            else:
+                buffers[-1].append(f"${{{name}}}")
         else:
             buffers[-1].append(match[0])
     if frames:
         return value  # unterminated: not something Compose would accept
     buffers[-1].append(value[pos:])
-    return "".join(buffers[-1])
+    result = "".join(buffers[-1])
+    return DefaultedStr(result) if defaulted else result
+
+
+def iter_env(env: object) -> Iterator[tuple[str, str]]:
+    """Yield (key, value) pairs from compose env (list or dict form)."""
+    if isinstance(env, list):
+        for item in env:
+            if isinstance(item, str) and "=" in item:
+                k, v = item.split("=", 1)
+                yield k, DefaultedStr(v) if isinstance(item, DefaultedStr) else v
+    elif isinstance(env, dict):
+        for k, v in env.items():
+            if isinstance(v, DefaultedStr):
+                yield str(k), v
+                continue
+            value = "" if v is None else scalar_str(v)
+            if isinstance(k, str) and value is not None:
+                yield k, value
+
+
+def command_words(command: object) -> list[str]:
+    """Split a command (string or list form) into words, without their quotes.
+
+    List items are split too, so that `[sh, -c, "app --token x"]` is covered.
+    """
+    parts = command if isinstance(command, list) else [command]
+    return [word.strip("'\"") for part in parts if isinstance(part, str) for word in part.split()]

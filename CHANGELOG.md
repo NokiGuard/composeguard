@@ -56,6 +56,14 @@
 
 ### Added
 
+- **CG024** (high): credentials such as `~/.ssh`, `~/.aws` and `~/.kube`
+  mounted into a container.
+- **CG033** (high/medium): secrets in commands, health checks, lifecycle hooks,
+  inline configs and network-share mount options.
+- **CG034** (medium): default and well-known passwords, including
+  `${DB_PASSWORD:-changeme}`.
+- **CG041** (high/medium): authentication switched off.
+- **CG042** (critical/high/medium): the Docker API served over TCP.
 - `!reset`, `!override` and multi-document files are supported.
 - A warning when a file uses `include:`, or `extends:` from another file,
   because those files aren't checked. The exit code doesn't change.

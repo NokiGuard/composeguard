@@ -93,3 +93,28 @@ services:
     cpus: 1.0
     # SELinux stays enabled (no label=disable), and the service keeps its
     # own network namespace instead of joining the db's.
+
+  cache:
+    image: redis@sha256:5555555555555555555555555555555555555555555555555555555555555555
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    # The password is in a mounted config file, not on the command line where
+    # `docker inspect` and `ps` show it.
+    command: redis-server /usr/local/etc/redis/redis.conf
+    volumes:
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+
+  builder:
+    image: docker@sha256:6666666666666666666666666666666666666666666666666666666666666666
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+    # No published API port: reach the engine over SSH (`docker context`) or
+    # with TLS on 2376. One single-purpose deploy key instead of all of ~/.ssh.
+    volumes:
+      - ./deploy_key:/run/keys/deploy_key:ro

@@ -48,7 +48,8 @@ services:
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
 
-  # Database with secrets pasted directly into env, logging turned off,
+  # Database with secrets pasted directly into env, a guessable fallback
+  # password, logins switched off entirely, logging turned off,
   # the OOM killer disabled, and an all-devices cgroup rule.
   db:
     image: postgres:16
@@ -62,6 +63,8 @@ services:
       POSTGRES_PASSWORD: hunter2
       API_KEY: sk_live_REDACTED_example_only
       GITHUB_TOKEN: ghp_abcdefghijklmnopqrstuv0123456789
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-changeme}
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "5432:5432"
 
@@ -75,3 +78,16 @@ services:
     security_opt:
       - label=disable
     network_mode: "service:db"
+
+  # Cache with its password on the command line.
+  cache:
+    image: redis:7
+    command: redis-server --requirepass hunter2
+
+  # Remote build host: Docker API open to the network, plus your SSH keys.
+  builder:
+    image: docker:27-dind
+    ports:
+      - "2375:2375"
+    volumes:
+      - ~/.ssh:/root/.ssh:ro

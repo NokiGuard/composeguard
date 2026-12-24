@@ -5,7 +5,7 @@ one hardened. The bad file exercises every rule the tool currently ships.
 
 | File | Findings | Exit code (default `--fail-on high`) |
 |---|---|---|
-| [`insecure-compose.yml`](insecure-compose.yml) | 49 | `1` |
+| [`insecure-compose.yml`](insecure-compose.yml) | 61 | `1` |
 | [`hardened-compose.yml`](hardened-compose.yml) | 0 | `0` |
 
 ## Run it
@@ -62,10 +62,12 @@ LOW      examples/insecure-compose.yml::media  CG050  no memory or CPU limit set
 LOW      examples/insecure-compose.yml::db  CG006  missing security_opt 'no-new-privileges:true' (lets setuid binaries escalate)
 LOW      examples/insecure-compose.yml::db  CG007  read_only filesystem not enabled
 CRITICAL examples/insecure-compose.yml::db  CG023  device_cgroup_rules 'a *:* rwm' allows access to all host devices
-MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'POSTGRES_PASSWORD' looks like a secret with an inline or default value (use secrets/.env)
-MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'API_KEY' looks like a secret with an inline or default value (use secrets/.env)
+MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'POSTGRES_PASSWORD' looks like a secret with an inline value (use secrets/.env)
+MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'API_KEY' looks like a secret with an inline value (use secrets/.env)
 HIGH     examples/insecure-compose.yml::db  CG031  env var 'GITHUB_TOKEN' contains what looks like a GitHub token (use secrets/.env)
+MEDIUM   examples/insecure-compose.yml::db  CG034  env var 'REPLICATION_PASSWORD' falls back to a password written in this file when the variable is unset (use ${VAR:?message} to require one)
 MEDIUM   examples/insecure-compose.yml::db  CG040  port '5432:5432' published on all interfaces (use a '127.0.0.1:' prefix)
+HIGH     examples/insecure-compose.yml::db  CG041  POSTGRES_HOST_AUTH_METHOD=trust switches off authentication and other machines can reach port 5432
 LOW      examples/insecure-compose.yml::db  CG050  no memory or CPU limit set (one runaway container can OOM the host)
 LOW      examples/insecure-compose.yml::db  CG051  oom_kill_disable: true lets a leaking container stall the host under OOM
 LOW      examples/insecure-compose.yml::db  CG052  logging driver 'none' discards all container logs (no audit trail)
@@ -75,8 +77,18 @@ MEDIUM   examples/insecure-compose.yml::ci  CG072  network_mode: 'service:db' sh
 MEDIUM   examples/insecure-compose.yml::ci  CG032  build arg 'NPM_TOKEN' looks like a secret — build args are baked into image layers
 LOW      examples/insecure-compose.yml::ci  CG050  no memory or CPU limit set (one runaway container can OOM the host)
 HIGH     examples/insecure-compose.yml::ci  CG061  security_opt disables SELinux label confinement ('label=disable')
+LOW      examples/insecure-compose.yml::cache  CG006  missing security_opt 'no-new-privileges:true' (lets setuid binaries escalate)
+LOW      examples/insecure-compose.yml::cache  CG007  read_only filesystem not enabled
+MEDIUM   examples/insecure-compose.yml::cache  CG033  command passes '--requirepass' as plain text — visible in `docker inspect` and process lists
+LOW      examples/insecure-compose.yml::cache  CG050  no memory or CPU limit set (one runaway container can OOM the host)
+LOW      examples/insecure-compose.yml::builder  CG006  missing security_opt 'no-new-privileges:true' (lets setuid binaries escalate)
+LOW      examples/insecure-compose.yml::builder  CG007  read_only filesystem not enabled
+HIGH     examples/insecure-compose.yml::builder  CG024  mount of '~/.ssh' hands your login credentials to the container — read-only does not help (mount one single-purpose key instead)
+MEDIUM   examples/insecure-compose.yml::builder  CG040  port '2375:2375' published on all interfaces (use a '127.0.0.1:' prefix)
+CRITICAL examples/insecure-compose.yml::builder  CG042  Docker API port 2375 is reachable from other machines — no login needed for root on that engine
+LOW      examples/insecure-compose.yml::builder  CG050  no memory or CPU limit set (one runaway container can OOM the host)
 
-49 finding(s) across 1 file(s).
+61 finding(s) across 1 file(s).
 ```
 
 When stdout is a TTY the severity column is colored (CRITICAL = bold
@@ -90,8 +102,10 @@ magenta, HIGH = bold red, MEDIUM = yellow, LOW = grey).
 | `manager` | `privileged: true` + `docker.sock` mount — either alone is root on the host, so both are CRITICAL (CG001 + CG020); plus the host cgroup namespace (CG070) |
 | `monitor` | host network/PID/IPC/UTS namespaces, `SYS_ADMIN` (CRITICAL) without `cap_drop: [ALL]`, explicit `user: 0`, `userns_mode: host`, and an IP-forwarding sysctl — sandbox effectively off (CG002–CG011, CG071, CG073) |
 | `media` | host GPU device passed into the container (CG022) — deliberately LOW: `/dev/dri` passthrough is common for media stacks and comparatively benign, so it no longer fails a default CI gate |
-| `db` | passwords pasted as inline env vars (CG030), a real GitHub-token shape (CG031, HIGH regardless of the key name), an all-devices cgroup rule (CG023, CRITICAL), OOM killer and logging both turned off (CG051/CG052) |
+| `db` | passwords pasted as inline env vars (CG030), a real GitHub-token shape (CG031, HIGH regardless of the key name), an all-devices cgroup rule (CG023, CRITICAL), a guessable fallback password (CG034), logins switched off while the port is published (CG041, HIGH), OOM killer and logging both turned off (CG051/CG052) |
 | `ci` | registry token baked into image layers via `build.args` (CG032), SELinux confinement off (CG061), and piggybacking on the db's network namespace (CG072) |
+| `cache` | password on the command line, where `docker inspect` and `ps` show it (CG033) |
+| `builder` | Docker API published without a login (CG042, CRITICAL) and `~/.ssh` mounted into the container (CG024) |
 
 CG006, CG007 and CG050 (all `LOW`) fire on every service in the bad file
 because the hardened defaults aren't set — by default they don't fail the
@@ -103,7 +117,7 @@ run, but they show up as a punch list.
 0 finding(s) across 1 file(s).
 ```
 
-Exit code `0`. Same workload, same six services, all rules satisfied. Each
+Exit code `0`. Same workload, same eight services, all rules satisfied. Each
 service carries a comment explaining what was removed relative to the
 insecure version and what to do instead (Edge agent instead of docker.sock,
 BuildKit secret mounts instead of build args, `${VAR}` references instead

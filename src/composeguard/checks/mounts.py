@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import posixpath
+import re
 from typing import Any
 
 from composeguard.checks._values import is_true
@@ -106,6 +107,39 @@ _BENIGN_READ_ONLY = ("/etc/localtime", "/etc/timezone", "/etc/ssl/certs", "/usr/
 _HOME_SHORTHAND = frozenset({"~", "$HOME", "${HOME}"})
 
 
+# --- CG024: credential directories ---------------------------------------------
+
+_HOME_DIR = re.compile(r"(?:~|\$HOME|\$\{HOME\}|/root|/home/[^/]+|/Users/[^/]+)/(.+)")
+
+# Paths inside a home directory that hold login credentials.
+_CREDENTIAL_PATHS = (
+    ".ssh",
+    ".aws",
+    ".kube",
+    ".gnupg",
+    ".config/gcloud",
+    ".docker/config.json",
+)
+
+
+def _is_credential_mount(src: str, *, read_only: bool) -> bool:
+    """True for a credential path in someone's home directory.
+
+    Only home directories: an app's own /opt/app/.ssh is just its data.
+    """
+    match = _HOME_DIR.fullmatch(posixpath.normpath(src))
+    if match is None:
+        return False
+    path = match[1]
+    if path == ".docker":  # contains config.json
+        return True
+    if not any(_is_under(path, credential) for credential in _CREDENTIAL_PATHS):
+        return False
+    filename = posixpath.basename(path)
+    public = filename == "known_hosts" or filename.endswith(".pub")
+    return not (public or (filename == "authorized_keys" and read_only))
+
+
 def _parse_volume(vol: object) -> tuple[str | None, str | None, str | None]:
     """Return (source, target, mode) for short or long compose volume forms."""
     if isinstance(vol, str):
@@ -139,6 +173,14 @@ def _grade_host_mount(name: str, src: str, *, read_only: bool, via: str = "") ->
             Severity.CRITICAL,
             f"mount of {src!r}{via} exposes the container engine socket ({sock}) — "
             "root on the host via the engine API; read-only does not help",
+            name,
+        )
+    if _is_credential_mount(src, read_only=read_only):
+        return Finding(
+            "CG024",
+            Severity.HIGH,
+            f"mount of {src!r}{via} hands your login credentials to the container — "
+            "read-only does not help (mount one single-purpose key instead)",
             name,
         )
     host_path = "/home" if src.rstrip("/") in _HOME_SHORTHAND else _clean_path(src)
