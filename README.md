@@ -94,8 +94,25 @@ pipx ensurepath         # if you used pipx
 composeguard docker-compose.yml
 composeguard --fail-on medium service-a/compose.yml service-b/compose.yml
 composeguard --color never compose.yml > findings.txt    # plain output
-composeguard --ignore CG007,CG050 compose.yml            # skip rules you've accepted
+composeguard ~/docker                                    # every Compose file in a folder
+composeguard --ignore CG020:portainer compose.yml        # accept a finding for one service
+composeguard --explain CG020                             # what a rule means and how to fix it
+composeguard --list-rules
 ```
+
+To check the final result of `include:`, `extends:` and override files, let
+Compose combine them first. Keep `--no-interpolate`, or the secrets from your
+`.env` file are filled in and reported:
+
+```bash
+docker compose config --no-interpolate | composeguard -
+```
+
+More detail:
+
+| Topic | |
+|---|---|
+| [Ignoring findings](docs/ignoring-findings.md) | Accept a finding for one service or file, with a reason |
 
 Exit codes, for CI gates:
 
@@ -103,7 +120,7 @@ Exit codes, for CI gates:
 |---|---|
 | `0` | no finding at or above `--fail-on` |
 | `1` | at least one finding at or above `--fail-on` (default: `high`, which also fails on `critical`) |
-| `2` | a file could not be analyzed (missing, unreadable, invalid YAML, or no services to check) — other files are still checked |
+| `2` | a file could not be analyzed (missing, unreadable, invalid YAML, or no services to check) — other files are still checked. Also a folder with no Compose files, or a mistake in `.composeguard.yml` |
 
 Severity is colored when stdout is a TTY (override with
 `--color always|never`; honors `NO_COLOR`).

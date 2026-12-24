@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Ignore a rule for one service: `--ignore CG020:portainer`.
+- `.composeguard.yml` in the current directory lists accepted findings, each
+  with a reason. See `docs/ignoring-findings.md`. `--config` picks another file
+  and `--no-config` turns it off.
+- `--explain CG020` says what a rule means and how to fix it, and
+  `--list-rules` lists them all.
+- Folders can be checked: `composeguard ~/docker` finds the Compose files in it.
+- `-` reads standard input, so the combined result of `include:`, `extends:`
+  and override files can be checked with
+  `docker compose config --no-interpolate | composeguard -`.
+
 ## 0.5.0 (2026-12-24)
 
 39 rules, up from 28.
