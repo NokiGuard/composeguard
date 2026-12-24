@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from composeguard import cli
-from composeguard.analyzer import Finding, analyze_file
+from composeguard.analyzer import Analysis, analyze
 from composeguard.cli import main
 from tests.helpers import HARDENED_SERVICE, write_compose
 
@@ -143,17 +143,28 @@ def test_every_service_is_reported(tmp_path: Path, capsys: pytest.CaptureFixture
 def test_internal_error_exits_2_and_continues(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def flaky(path: Path) -> list[Finding]:
+    def flaky(path: Path) -> Analysis:
         if path.name == "boom.yml":
             raise KeyError("boom")
-        return analyze_file(path)
+        return analyze(path)
 
-    monkeypatch.setattr(cli, "analyze_file", flaky)
+    monkeypatch.setattr(cli, "analyze", flaky)
     good = write_compose(tmp_path, HARDENED_SERVICE + "    privileged: true\n")
     assert main([str(tmp_path / "boom.yml"), str(good)]) == 2
     captured = capsys.readouterr()
     assert "internal error (KeyError)" in captured.err
     assert "CG001" in captured.out
+
+
+def test_unfollowed_references_are_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = "include: [other.yml]\n" + HARDENED_SERVICE + "    extends: {file: b.yml, service: b}\n"
+    assert main([str(write_compose(tmp_path, body))]) == 0
+    err = capsys.readouterr().err
+    assert "warning" in err
+    assert "'include:' is not followed" in err
+    assert "incomplete for: app" in err
 
 
 # --- untrusted text in output ------------------------------------------------------

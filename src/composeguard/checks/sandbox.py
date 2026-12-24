@@ -10,7 +10,7 @@ from composeguard.models import CheckFn, Finding, Severity
 
 
 def _check_security_opt_unconfined(name: str, svc: dict[str, Any]) -> list[Finding]:
-    """Flag security_opt: ['apparmor=unconfined'] or ['seccomp=unconfined']."""
+    """Flag security_opt values that switch off AppArmor, seccomp or path masking."""
     opts = svc.get("security_opt") or []
     if not isinstance(opts, list):
         return []
@@ -33,6 +33,15 @@ def _check_security_opt_unconfined(name: str, svc: dict[str, Any]) -> list[Findi
                     name,
                 )
             )
+        elif normalized == "systempaths:unconfined":
+            out.append(
+                Finding(
+                    "CG060",
+                    Severity.HIGH,
+                    f"security_opt unmasks sensitive /proc and /sys paths ({o!r})",
+                    name,
+                )
+            )
     return out
 
 
@@ -40,7 +49,7 @@ def _check_security_opt_unconfined(name: str, svc: dict[str, Any]) -> list[Findi
 
 
 def _check_selinux_disabled(name: str, svc: dict[str, Any]) -> list[Finding]:
-    """Flag security_opt: ['label:disable'] (or label=disable)."""
+    """Flag label:disable, and spc_t: SELinux's unconfined container type."""
     opts = svc.get("security_opt") or []
     if not isinstance(opts, list):
         return []
@@ -49,7 +58,7 @@ def _check_selinux_disabled(name: str, svc: dict[str, Any]) -> list[Finding]:
         if not isinstance(o, str):
             continue
         normalized = o.strip().replace("=", ":").lower()
-        if normalized == "label:disable":
+        if normalized in {"label:disable", "label:type:spc_t"}:
             out.append(
                 Finding(
                     "CG061",

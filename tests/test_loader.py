@@ -171,3 +171,48 @@ def test_many_documents_are_bounded() -> None:
 def test_recursive_alias_does_not_loop() -> None:
     data = load_compose("a: &a {b: *a, c: '${X:-1}'}\nl: &l [*l, x]\n")
     assert data["a"]["c"] == "1"
+
+
+# --- extends -------------------------------------------------------------------
+
+
+def test_extends_within_the_file_is_applied() -> None:
+    data = load_compose(
+        "services:\n"
+        "  leaf:\n"
+        "    extends: {service: mid}\n"
+        "    read_only: false\n"
+        "    ports: ['81:81']\n"
+        "    volumes: ['/b:/t', {source: /c, target: /u}]\n"
+        "    user: !reset null\n"
+        "  mid: {extends: base, environment: {B: 2}}\n"
+        "  base:\n"
+        "    read_only: true\n"
+        "    user: root\n"
+        "    ports: ['80:80']\n"
+        "    volumes: ['${A:-/a}:/t', '/a:/u', '/a:/v']\n"
+        "    environment: [A=1]\n"
+    )
+    leaf = dict(data["services"]["leaf"])
+    del leaf["extends"]
+    assert leaf == {
+        "read_only": False,
+        "ports": ["80:80", "81:81"],
+        "volumes": ["/a:/v", "/b:/t", {"source": "/c", "target": "/u"}],
+        "environment": {"A": "1", "B": 2},
+    }
+    assert data["services"]["base"]["read_only"] is True
+    assert list(data["services"]) == ["leaf", "mid", "base"]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("{a: {extends: a}}", "extends itself"),
+        ("{a: {extends: b}, b: {extends: {service: a}}}", "extends itself"),
+        ("{a: {extends: nope}}", "doesn't exist"),
+    ],
+)
+def test_broken_extends_is_an_error(body: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_compose(f"services: {body}\n")

@@ -17,7 +17,10 @@ def _check_image(name: str, svc: dict[str, Any]) -> list[Finding]:
         return []  # with build:, image: just names the locally built result
     if "@sha256:" in image:
         return []
-    if image.endswith(":latest") or ":" not in image.rsplit("/", 1)[-1]:
+    reference = image.rsplit("/", 1)[-1]
+    if "$" in reference:
+        return []  # tag, digest or whole image comes from a variable: unknown
+    if image.endswith(":latest") or ":" not in reference:
         return [
             Finding("CG010", Severity.MEDIUM, f"image {image!r} is unpinned (use a digest)", name)
         ]

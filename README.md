@@ -21,7 +21,7 @@ GitHub and forums and rarely audit them.
 - Ports published on all interfaces (IPv4 `0.0.0.0` and IPv6 `::`)
 - Missing CPU/memory limits, OOM killer disabled, logging driver `none`
 - Dangerous mounts of sensitive host paths (`/`, `/etc`, `/root`, `/var/lib/docker`, kernel/system surfaces)
-- Relaxed network sysctls (`net.ipv4.ip_unprivileged_port_start=0`)
+- Relaxed network sysctls (`net.ipv4.ip_forward=1`)
 
 Four severity levels (`critical`, `high`, `medium`, `low`), graded by how
 directly the issue converts to host compromise; see [`CLAUDE.md`](CLAUDE.md)

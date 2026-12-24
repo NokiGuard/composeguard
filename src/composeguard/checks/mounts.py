@@ -67,6 +67,14 @@ _SENSITIVE_PATHS: dict[str, tuple[Severity, Severity]] = {
     "/root": (Severity.HIGH, Severity.HIGH),
     # All containers' writable layers, volumes, and secrets live here.
     "/var/lib/docker": (Severity.HIGH, Severity.HIGH),
+    "/var/lib/containerd": (Severity.HIGH, Severity.HIGH),
+    "/var/lib/containers": (Severity.HIGH, Severity.HIGH),
+    "/var/lib/kubelet": (Severity.HIGH, Severity.HIGH),
+    # Writable crontabs run as root on the host.
+    "/var/spool/cron": (Severity.HIGH, Severity.LOW),
+    # Host service control. ro doesn't stop messages on the D-Bus socket.
+    "/run/systemd": (Severity.HIGH, Severity.MEDIUM),
+    "/run/dbus": (Severity.MEDIUM, Severity.MEDIUM),
     # Kernel/system surfaces — rw is dangerous, ro is concerning.
     "/boot": (Severity.HIGH, Severity.MEDIUM),
     "/sys": (Severity.HIGH, Severity.MEDIUM),
@@ -74,7 +82,9 @@ _SENSITIVE_PATHS: dict[str, tuple[Severity, Severity]] = {
     "/dev": (Severity.HIGH, Severity.MEDIUM),
     "/usr": (Severity.HIGH, Severity.MEDIUM),
     "/lib": (Severity.HIGH, Severity.MEDIUM),
+    "/lib32": (Severity.HIGH, Severity.MEDIUM),
     "/lib64": (Severity.HIGH, Severity.MEDIUM),
+    "/libx32": (Severity.HIGH, Severity.MEDIUM),
     "/sbin": (Severity.HIGH, Severity.MEDIUM),
     "/bin": (Severity.HIGH, Severity.MEDIUM),
     # User data — broad impact, lower per-mount risk.
@@ -89,6 +99,11 @@ _SENSITIVE_PATHS_BY_LENGTH = sorted(_SENSITIVE_PATHS.items(), key=lambda kv: -le
 # World-readable, non-secret files that containers routinely mount read-only.
 # Mounting them writable is still graded like the rest of /etc and /usr.
 _BENIGN_READ_ONLY = ("/etc/localtime", "/etc/timezone", "/etc/ssl/certs", "/usr/share/zoneinfo")
+
+
+# A whole home directory, written without its real path. (Subdirectories are
+# where people keep app data, so ~/apps/x is left alone.)
+_HOME_SHORTHAND = frozenset({"~", "$HOME", "${HOME}"})
 
 
 def _parse_volume(vol: object) -> tuple[str | None, str | None, str | None]:
@@ -126,13 +141,14 @@ def _grade_host_mount(name: str, src: str, *, read_only: bool, via: str = "") ->
             "root on the host via the engine API; read-only does not help",
             name,
         )
-    if not src.startswith("/"):
+    host_path = "/home" if src.rstrip("/") in _HOME_SHORTHAND else _clean_path(src)
+    if not host_path.startswith("/"):
         return None  # named volume or relative path
-    host_path = _clean_path(src)
+    run_path = _normalize_host_path(host_path)  # so /var/run/dbus matches /run/dbus
     if read_only and any(_is_under(host_path, benign) for benign in _BENIGN_READ_ONLY):
         return None
     for sensitive_path, (rw_sev, ro_sev) in _SENSITIVE_PATHS_BY_LENGTH:
-        if _is_under(host_path, sensitive_path):
+        if _is_under(host_path, sensitive_path) or _is_under(run_path, sensitive_path):
             qualifier = "read-only" if read_only else "writable"
             return Finding(
                 "CG021",
@@ -224,10 +240,6 @@ def _check_bind_volumes(data: dict[str, Any]) -> list[Finding]:
 # Device prefixes graded by what access to them yields. Checked
 # longest-prefix-first; unmatched /dev paths default to MEDIUM.
 _DEVICE_SEVERITY: tuple[tuple[str, Severity, str], ...] = (
-    # Raw memory: direct host physical-memory access.
-    ("/dev/mem", Severity.CRITICAL, "raw host memory access"),
-    ("/dev/kmem", Severity.CRITICAL, "raw host memory access"),
-    ("/dev/port", Severity.CRITICAL, "raw I/O port access"),
     # Raw disks / volume managers: read or rewrite the host filesystem.
     ("/dev/sd", Severity.HIGH, "raw disk access — host filesystem compromise"),
     ("/dev/hd", Severity.HIGH, "raw disk access — host filesystem compromise"),
@@ -267,13 +279,21 @@ _DEVICE_SEVERITY: tuple[tuple[str, Severity, str], ...] = (
     ("/dev/apex_", Severity.LOW, "peripheral passthrough"),
 )
 
+# Matched exactly: /dev/memory_bandwidth is not /dev/mem.
+_CRITICAL_DEVICES = {
+    # Docker walks a directory and passes through every device in it.
+    "/dev": "every host device, including disks and memory",
+    "/dev/mem": "raw host memory access",
+    "/dev/kmem": "raw host memory access",
+    "/dev/port": "raw I/O port access",
+}
+
 _DEVICE_DEFAULT = (Severity.MEDIUM, "kernel surface exposure")
 
 
 def _grade_device(host_dev: str) -> tuple[Severity, str]:
-    if host_dev == "/dev":
-        # Docker walks a directory and passes through every device in it.
-        return Severity.CRITICAL, "every host device, including disks and memory"
+    if host_dev in _CRITICAL_DEVICES:
+        return Severity.CRITICAL, _CRITICAL_DEVICES[host_dev]
     for prefix, sev, why in sorted(_DEVICE_SEVERITY, key=lambda t: -len(t[0])):
         if host_dev.startswith(prefix):
             return sev, why
@@ -308,6 +328,26 @@ def _check_devices(name: str, svc: dict[str, Any]) -> list[Finding]:
 # --- CG023: device cgroup rules -----------------------------------------------
 
 
+# Character devices 1:1, 1:2 and 1:4 are /dev/mem, /dev/kmem and /dev/port.
+_MEMORY_DEVICE_NUMBERS = frozenset({"1:1", "1:2", "1:4", "1:*"})
+
+
+def _grade_cgroup_rule(rule: str) -> tuple[Severity, str]:
+    """Grade a '<type> <major>:<minor> <access>' rule."""
+    fields = rule.split()
+    kind = fields[0] if fields else ""
+    numbers = fields[1] if len(fields) > 1 else ""
+    access = fields[2] if len(fields) > 2 else ""
+    if kind.startswith("a") or "*:*" in rule:
+        return Severity.CRITICAL, "allows access to all host devices"
+    if not {"r", "w"}.isdisjoint(access):
+        if kind == "c" and numbers in _MEMORY_DEVICE_NUMBERS:
+            return Severity.CRITICAL, "allows access to raw host memory"
+        if kind == "b":
+            return Severity.HIGH, "allows access to host disks"
+    return Severity.MEDIUM, "widens device access beyond the default"
+
+
 def _check_device_cgroup_rules(name: str, svc: dict[str, Any]) -> list[Finding]:
     """Flag permissive device_cgroup_rules (e.g. 'a *:* rwm').
 
@@ -321,25 +361,8 @@ def _check_device_cgroup_rules(name: str, svc: dict[str, Any]) -> list[Finding]:
     for rule in rules:
         if not isinstance(rule, str):
             continue
-        stripped = rule.strip()
-        if stripped.startswith("a") or "*:*" in stripped:
-            out.append(
-                Finding(
-                    "CG023",
-                    Severity.CRITICAL,
-                    f"device_cgroup_rules {rule!r} allows access to all host devices",
-                    name,
-                )
-            )
-        else:
-            out.append(
-                Finding(
-                    "CG023",
-                    Severity.MEDIUM,
-                    f"device_cgroup_rules {rule!r} widens device access beyond the default",
-                    name,
-                )
-            )
+        sev, why = _grade_cgroup_rule(rule)
+        out.append(Finding("CG023", sev, f"device_cgroup_rules {rule!r} {why}", name))
     return out
 
 

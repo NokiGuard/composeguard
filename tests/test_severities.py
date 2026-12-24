@@ -22,9 +22,8 @@ def _graded(tmp_path: Path, snippet: str) -> set[tuple[str, str]]:
 _CAPABILITIES = {
     "critical": "SYS_ADMIN ALL SYS_MODULE",
     "high": "NET_ADMIN SYS_PTRACE SYS_RAWIO SYS_BOOT MAC_ADMIN MAC_OVERRIDE DAC_READ_SEARCH BPF",
-    "medium": "SYS_TIME DAC_OVERRIDE AUDIT_CONTROL AUDIT_WRITE PERFMON SYS_CHROOT SETUID SETGID "
-    "NET_RAW CHECKPOINT_RESTORE",
-    "low": "SYSLOG",
+    "medium": "SYS_TIME AUDIT_CONTROL AUDIT_READ PERFMON CHECKPOINT_RESTORE",
+    "low": "SYSLOG DAC_OVERRIDE AUDIT_WRITE SYS_CHROOT SETUID SETGID NET_RAW",
 }
 
 
@@ -45,7 +44,17 @@ def test_capability(tmp_path: Path, cap: str, severity: str) -> None:
             (p, "high", "medium")
             for p in ["/boot", "/sys", "/proc", "/dev", "/usr", "/lib", "/lib64", "/sbin", "/bin"]
         ),
+        *((f"/var/lib/{d}", "high", "high") for d in ("containerd", "containers", "kubelet")),
+        ("/lib32", "high", "medium"),
+        ("/libx32", "high", "medium"),
+        ("/var/spool/cron", "high", "low"),
+        ("/run/systemd", "high", "medium"),
+        ("/run/dbus/system_bus_socket", "medium", "medium"),
+        ("/var/run/dbus", "medium", "medium"),
         ("/var", "medium", "low"),
+        ("~", "medium", "low"),
+        ("${HOME}/", "medium", "low"),
+        ("~/apps/x", None, None),
         ("/home", "medium", "low"),
         # Routine read-only mounts are fine; writable ones keep their grade.
         ("/etc/localtime", "high", None),
@@ -83,7 +92,7 @@ _DEVICES = {
     "high": "/dev/sda //dev/sda /dev/../dev/sda /dev/hda /dev/nvme0n1 /dev/vda /dev/xvda "
     "/dev/mapper/root /dev/dm-0 /dev/loop0 /dev/md0 /dev/mmcblk0 /dev/disk/by-id/x /dev/sg0 "
     "/dev/nbd0 /dev/zd0 /dev/bcache0",
-    "medium": "/dev/kvm /dev/net/tun /dev/fuse /dev/other",
+    "medium": "/dev/kvm /dev/net/tun /dev/fuse /dev/other /dev/memory_bandwidth",
     "low": "/dev/dri /dev/snd /dev/ttyUSB0 /dev/ttyACM0 /dev/video0 /dev/bus/usb /dev/usb/lp0 "
     "/dev/input /dev/hidraw0 /dev/nvidia0 /dev/serial/by-id/x /dev/ttyS0 /dev/ttyAMA0 "
     "/dev/gpiomem /dev/apex_0",
@@ -105,7 +114,7 @@ def test_device(tmp_path: Path, device: str, severity: str) -> None:
         "ASIAIOSFODNN7EXAMPLE",
         "sk-abcdefghij0123456789abcdefghij01",
         "sk-proj-abcdefghijklmnopqrstuv",
-        *(f"xox{kind}-1" for kind in "abposr"),
+        *(f"xox{kind}-1" for kind in "abeposr"),
         "glpat-abcdefghijklmnopqrst",
     ],
 )
@@ -128,6 +137,11 @@ def test_token_shape(tmp_path: Path, value: str) -> None:
         ("    ports: ['80:80']\n", ("CG040", "medium")),
         ("    network_mode: 'service:x'\n", ("CG072", "medium")),
         ("    pid: 'container:x'\n", ("CG072", "medium")),
+        ("    ipc: 'service:x'\n", ("CG072", "medium")),
+        ("    device_cgroup_rules: ['c 1:1 r']\n", ("CG023", "critical")),
+        ("    device_cgroup_rules: ['b 8:* rwm']\n", ("CG023", "high")),
+        ("    device_cgroup_rules: ['b 8:0 m']\n", ("CG023", "medium")),
+        ("    device_cgroup_rules: ['c 188:* rwm']\n", ("CG023", "medium")),
     ],
 )
 def test_setting(tmp_path: Path, snippet: str, expected: tuple[str, str]) -> None:
@@ -151,13 +165,21 @@ def test_missing_hardening(tmp_path: Path, line: str, expected: tuple[str, str])
     }
 
 
-def test_seccomp_unconfined(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("option", "rule_id"),
+    [
+        ("seccomp=unconfined", "CG060"),
+        ("systempaths=unconfined", "CG060"),
+        ("label=type:spc_t", "CG061"),
+    ],
+)
+def test_sandbox_option(tmp_path: Path, option: str, rule_id: str) -> None:
     body = HARDENED_SERVICE.replace(
         "      - no-new-privileges:true\n",
-        "      - no-new-privileges:true\n      - seccomp=unconfined\n",
+        "      - no-new-privileges:true\n      - " + option + "\n",
     )
     findings = analyze_file(write_compose(tmp_path, body))
-    assert [(f.rule_id, f.severity.value) for f in findings] == [("CG060", "high")]
+    assert [(f.rule_id, f.severity.value) for f in findings] == [(rule_id, "high")]
 
 
 @pytest.mark.parametrize(
@@ -183,6 +205,9 @@ def test_safe_values_are_clean(tmp_path: Path, snippet: str) -> None:
         ("localhost:5000/nginx", True),
         ("nginx:${TAG:-latest}", True),
         ("${IMAGE:-nginx:1.27}", False),
+        ("${IMAGE}", False),
+        ("nginx@${DIGEST}", False),
+        ("${REGISTRY}/nginx", True),
     ],
 )
 def test_image_tag(tmp_path: Path, image: str, flagged: bool) -> None:
@@ -191,7 +216,24 @@ def test_image_tag(tmp_path: Path, image: str, flagged: bool) -> None:
     assert found == ({"CG010"} if flagged else set())
 
 
-@pytest.mark.parametrize("limit", ["mem_limit: 256m", "cpus: 0.5"])
+@pytest.mark.parametrize("limit", ["mem_limit: 256m", "cpus: 0.5", "cpu_quota: 50000"])
 def test_either_resource_limit_is_enough(tmp_path: Path, limit: str) -> None:
     body = HARDENED_SERVICE.replace("mem_limit: 256m\n    cpus: 0.5", limit)
     assert analyze_file(write_compose(tmp_path, body)) == []
+
+
+@pytest.mark.parametrize("limit", ["mem_limit: 0", "cpus: '0.0'", "mem_limit: 0m"])
+def test_zero_limit_means_unlimited(tmp_path: Path, limit: str) -> None:
+    body = HARDENED_SERVICE.replace("mem_limit: 256m\n    cpus: 0.5", limit)
+    assert {f.rule_id for f in analyze_file(write_compose(tmp_path, body))} == {"CG050"}
+
+
+@pytest.mark.parametrize("option", ["no-new-privileges", "no-new-privileges=1"])
+def test_no_new_privileges_spellings(tmp_path: Path, option: str) -> None:
+    body = HARDENED_SERVICE.replace("no-new-privileges:true", option)
+    assert analyze_file(write_compose(tmp_path, body)) == []
+
+
+def test_ports_are_moot_with_host_networking(tmp_path: Path) -> None:
+    snippet = "    network_mode: host\n    ports: ['80:80']\n"
+    assert _graded(tmp_path, snippet) == {("CG002", "high")}

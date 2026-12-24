@@ -10,9 +10,9 @@ from composeguard.loader import load_compose
 # the original home of the whole engine, and cli.py / tests / external callers
 # import these from here. __all__ marks them exported for mypy strict
 # (no_implicit_reexport) and for CodeQL's unused-import analysis alike.
-from composeguard.models import Finding, Severity
+from composeguard.models import Analysis, Finding, Severity
 
-__all__ = ["MAX_FILE_BYTES", "Finding", "Severity", "analyze_file"]
+__all__ = ["MAX_FILE_BYTES", "Analysis", "Finding", "Severity", "analyze", "analyze_file"]
 
 MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB hard cap on input size
 
@@ -62,7 +62,30 @@ def _services(data: dict[str, Any]) -> dict[Any, dict[str, Any]]:
 _SKIPPED_FOR_STEPS = frozenset({"CG006", "CG007", "CG008", "CG011", "CG050"})
 
 
+def _unchecked_references(data: dict[str, Any]) -> list[str]:
+    """Describe config pulled in from other files, which we don't open."""
+    notes = []
+    if data.get("include"):
+        notes.append("'include:' is not followed; analyze the included files separately")
+    external = [
+        str(name)
+        for name, svc in data["services"].items()
+        if isinstance(svc.get("extends"), dict) and "file" in svc["extends"]
+    ]
+    if external:
+        notes.append(
+            "'extends:' from another file is not followed, so findings may be incomplete for: "
+            + ", ".join(external)
+        )
+    return notes
+
+
 def analyze_file(path: Path) -> list[Finding]:
+    """Like analyze(), but returns only the findings."""
+    return analyze(path).findings
+
+
+def analyze(path: Path) -> Analysis:
     """Analyze a docker-compose file. No network, no shell.
 
     Raises OSError or ValueError when the file can't be read or has no services.
@@ -74,7 +97,7 @@ def analyze_file(path: Path) -> list[Finding]:
         findings.extend(_check_pre_start(str(name), svc))
     for check in ALL_PROJECT_CHECKS:
         findings.extend(check(data))
-    return findings
+    return Analysis(findings, _unchecked_references(data))
 
 
 def _check_service(name: str, svc: dict[str, Any]) -> list[Finding]:

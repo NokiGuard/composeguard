@@ -9,6 +9,7 @@ arbitrary Python objects. The differences from ``yaml.safe_load`` are:
 - ``<<`` merge expansion is bounded, so nested merges can't be used as a bomb;
 - YAML 1.1 base-60 numbers and dates stay strings (``22:22`` is a port);
 - multiple documents are merged, later ones overriding earlier ones;
+- ``extends:`` within the same file is applied;
 - ``${VAR:-default}`` is replaced by its default.
 
 Every failure is raised as ValueError.
@@ -169,11 +170,23 @@ def _as_mapping(value: object) -> object:
     return {key: val if sep else None for key, sep, val in pairs}
 
 
-class _DocumentMerger:
-    """Merge a later document over an earlier one, approximating Compose.
+def _volume_target(volume: object) -> str | None:
+    if isinstance(volume, dict):
+        target = volume.get("target")
+    elif isinstance(volume, str):
+        parts = resolve_defaults(volume).split(":")
+        target = parts[1] if len(parts) > 1 else parts[0]
+    else:
+        target = None
+    return target if isinstance(target, str) else None
 
-    Lists are appended. Compose also de-duplicates some lists (volumes by
-    target, for example); keeping both entries here can only over-report.
+
+class _Merger:
+    """Merge one mapping over another, approximating Compose.
+
+    Lists are appended, except that a volume replaces an earlier one with the
+    same target. Compose de-duplicates a few more lists; keeping both entries
+    here can only over-report.
     """
 
     def __init__(self, budget: _Budget) -> None:
@@ -213,8 +226,42 @@ class _DocumentMerger:
             return self.merge(old, new)
         if isinstance(old, list) and isinstance(new, list) and key not in _REPLACED_LISTS:
             self._budget.spend(len(old) + len(new))
+            if key == "volumes":
+                replaced = {_volume_target(v) for v in new} - {None}
+                old = [v for v in old if _volume_target(v) not in replaced]
             return old + new
         return new
+
+
+def _local_base(service: object) -> str | None:
+    """Name of the same-file service this one extends, if any."""
+    extends = service.get("extends") if isinstance(service, dict) else None
+    if isinstance(extends, dict) and "file" not in extends:
+        extends = extends.get("service")
+    return extends if isinstance(extends, str) else None
+
+
+def _apply_extends(services: dict[Any, Any], merger: _Merger) -> dict[Any, Any]:
+    """Return services with same-file `extends:` merged in."""
+    done: dict[Any, Any] = {}
+
+    def resolve(name: Any, chain: tuple[Any, ...]) -> Any:
+        if name in done:
+            return done[name]
+        service = services[name]
+        base = _local_base(service)
+        if base is not None:
+            if base in chain or base == name:
+                raise ValueError(f"Service {base!r} extends itself.")
+            if base not in services:
+                raise ValueError(f"Service {name!r} extends {base!r}, which doesn't exist.")
+            parent = resolve(base, (*chain, name))
+            if isinstance(parent, dict):
+                service = merger.merge(parent, service)
+        done[name] = service
+        return service
+
+    return {name: resolve(name, ()) for name in services}
 
 
 def _finalize(root: object) -> None:
@@ -264,7 +311,7 @@ def load_compose(text: str) -> dict[str, Any]:
     data: dict[str, Any] = {}
     try:
         loader: Any = _ComposeLoader(text)  # Any: construct_document is untyped in the stubs
-        merger = _DocumentMerger(loader.budget)
+        merger = _Merger(loader.budget)
         while loader.check_node():
             node = loader.get_node()
             if node is None:
@@ -276,6 +323,8 @@ def load_compose(text: str) -> dict[str, Any]:
             if not isinstance(document, dict):
                 raise ValueError("Compose root must be a mapping.")
             data = merger.merge(data, document) if data else document
+        if isinstance(data.get("services"), dict):
+            data = {**data, "services": _apply_extends(data["services"], merger)}
         _finalize(data)
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid YAML: {_describe(exc)}") from exc
