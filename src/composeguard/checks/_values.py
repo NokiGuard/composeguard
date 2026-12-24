@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import Any
 
 
 class DefaultedStr(str):
@@ -83,6 +84,16 @@ def resolve_defaults(value: str) -> str:
     buffers[-1].append(value[pos:])
     result = "".join(buffers[-1])
     return DefaultedStr(result) if defaulted else result
+
+
+def iter_workloads(data: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield (label, definition) for every service, then every job."""
+    for section, prefix in (("services", ""), ("jobs", "jobs.")):
+        entries = data.get(section)
+        if isinstance(entries, dict):
+            for name, definition in entries.items():
+                if isinstance(definition, dict):
+                    yield f"{prefix}{name}", definition
 
 
 def iter_env(env: object) -> Iterator[tuple[str, str]]:

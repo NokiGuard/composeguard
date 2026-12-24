@@ -22,6 +22,7 @@ ALL_CHECKS: tuple[CheckFn, ...] = (
 
 # Run once per file, after every per-service check.
 ALL_PROJECT_CHECKS: tuple[ProjectCheckFn, ...] = (
+    *image.PROJECT_CHECKS,
     *mounts.PROJECT_CHECKS,
     *secrets.PROJECT_CHECKS,
 )

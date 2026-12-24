@@ -64,6 +64,13 @@
   `${DB_PASSWORD:-changeme}`.
 - **CG041** (high/medium): authentication switched off.
 - **CG042** (critical/high/medium): the Docker API served over TCP.
+- **CG012** (medium): builds from a remote source that isn't pinned.
+- **CG013** (medium/low): `include:` or `extends:` from a remote source.
+- **CG014** (high/medium): `provider:` programs, which run on the host.
+- **CG025** (medium): shared mount propagation.
+- **CG062** (high/medium): builds that run privileged or on the host network.
+- **CG074** (high): privileged lifecycle hooks.
+- Top-level `jobs:` (Compose 5.8) are checked like services.
 - `!reset`, `!override` and multi-document files are supported.
 - A warning when a file uses `include:`, or `extends:` from another file,
   because those files aren't checked. The exit code doesn't change.

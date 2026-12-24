@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from composeguard.checks import ALL_CHECKS, ALL_PROJECT_CHECKS
+from composeguard.checks._values import iter_workloads
 from composeguard.loader import load_compose
 
 # Finding/Severity are re-exported for backwards compatibility: `analyzer` was
@@ -35,23 +36,34 @@ def _read_compose(path: Path) -> dict[str, Any]:
     return load_compose(text)
 
 
-def _services(data: dict[str, Any]) -> dict[Any, dict[str, Any]]:
-    """Return the services, or raise: a file with nothing to check isn't clean."""
-    if "services" not in data:
+def _has_compose_jobs(data: dict[str, Any]) -> bool:
+    """True if `jobs:` is Compose's. CI workflows have a `jobs:` section too,
+    but only Compose jobs have (and must have) `triggers`."""
+    jobs = data.get("jobs")
+    return isinstance(jobs, dict) and any(
+        isinstance(job, dict) and "triggers" in job for job in jobs.values()
+    )
+
+
+def _require_workloads(data: dict[str, Any]) -> None:
+    """Raise if there is nothing to check: such a file isn't clean."""
+    if "services" not in data and not _has_compose_jobs(data):
         if data.get("include"):
             raise ValueError(
                 "Only 'include:' found, which is not followed; analyze the included files directly."
             )
         raise ValueError("No 'services:' section found, so nothing was checked.")
-    services = data["services"]
-    if not isinstance(services, dict):
-        raise ValueError("'services' must be a mapping of service names.")
-    if not services:
+    for section, kind in (("services", "Service"), ("jobs", "Job")):
+        if section not in data:
+            continue
+        entries = data[section]
+        if not isinstance(entries, dict):
+            raise ValueError(f"'{section}' must be a mapping of names.")
+        for name, definition in entries.items():
+            if not isinstance(definition, dict):
+                raise ValueError(f"{kind} {str(name)!r} must be a mapping.")
+    if not data.get("services") and not data.get("jobs"):
         raise ValueError("'services' is empty, so nothing was checked.")
-    for name, svc in services.items():
-        if not isinstance(svc, dict):
-            raise ValueError(f"Service {str(name)!r} must be a mapping.")
-    return services
 
 
 # --- orchestration ----------------------------------------------------------
@@ -60,6 +72,8 @@ def _services(data: dict[str, Any]) -> dict[Any, dict[str, Any]]:
 # so a missing setting on the step says nothing; and running a short-lived
 # init step as root (to chown a volume) is what the feature is for.
 _SKIPPED_FOR_STEPS = frozenset({"CG006", "CG007", "CG008", "CG011", "CG050"})
+# A provider service has no container, so there is nothing to harden.
+_SKIPPED_FOR_PROVIDERS = frozenset({"CG006", "CG007", "CG050"})
 
 
 def _unchecked_references(data: dict[str, Any]) -> list[str]:
@@ -68,8 +82,8 @@ def _unchecked_references(data: dict[str, Any]) -> list[str]:
     if data.get("include"):
         notes.append("'include:' is not followed; analyze the included files separately")
     external = [
-        str(name)
-        for name, svc in data["services"].items()
+        name
+        for name, svc in iter_workloads(data)
         if isinstance(svc.get("extends"), dict) and "file" in svc["extends"]
     ]
     if external:
@@ -92,9 +106,10 @@ def analyze(path: Path) -> Analysis:
     """
     data = _read_compose(path)
     findings: list[Finding] = []
-    for name, svc in _services(data).items():
-        findings.extend(_check_service(str(name), svc))
-        findings.extend(_check_pre_start(str(name), svc))
+    _require_workloads(data)
+    for name, svc in iter_workloads(data):
+        findings.extend(_check_service(name, svc))
+        findings.extend(_check_pre_start(name, svc))
     for check in ALL_PROJECT_CHECKS:
         findings.extend(check(data))
     return Analysis(findings, _unchecked_references(data))
@@ -104,6 +119,8 @@ def _check_service(name: str, svc: dict[str, Any]) -> list[Finding]:
     out: list[Finding] = []
     for check in ALL_CHECKS:
         out.extend(check(name, svc))
+    if "provider" in svc:
+        out = [f for f in out if f.rule_id not in _SKIPPED_FOR_PROVIDERS]
     return out
 
 

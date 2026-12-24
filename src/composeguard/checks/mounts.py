@@ -6,7 +6,7 @@ import posixpath
 import re
 from typing import Any
 
-from composeguard.checks._values import is_true
+from composeguard.checks._values import is_true, iter_workloads
 from composeguard.models import CheckFn, Finding, ProjectCheckFn, Severity
 
 # --- CG020: container-engine socket exposure ---------------------------------
@@ -216,6 +216,34 @@ def _check_volumes(name: str, svc: dict[str, Any]) -> list[Finding]:
     return out
 
 
+# --- CG025: shared mount propagation -------------------------------------------
+
+
+def _check_propagation(name: str, svc: dict[str, Any]) -> list[Finding]:
+    """Flag shared/rshared: mounts made in the container appear on the host."""
+    raw = svc.get("volumes")
+    if not isinstance(raw, list):
+        return []
+    out: list[Finding] = []
+    for vol in raw:
+        src, _tgt, mode = _parse_volume(vol)
+        options = set(mode.split(",")) if mode else set()
+        bind = vol.get("bind") if isinstance(vol, dict) else None
+        if isinstance(bind, dict) and isinstance(bind.get("propagation"), str):
+            options.add(bind["propagation"])
+        if src and not options.isdisjoint({"shared", "rshared"}):
+            out.append(
+                Finding(
+                    "CG025",
+                    Severity.MEDIUM,
+                    f"mount of {src!r} is shared, so mounts made in the container appear on "
+                    "the host (use rslave if it only needs to see the host's)",
+                    name,
+                )
+            )
+    return out
+
+
 def _check_api_socket(name: str, svc: dict[str, Any]) -> list[Finding]:
     """Flag use_api_socket: Compose bind-mounts the engine socket for it."""
     if is_true(svc.get("use_api_socket")):
@@ -253,12 +281,11 @@ def _bind_volumes(data: dict[str, Any]) -> dict[str, tuple[str, bool]]:
 def _check_bind_volumes(data: dict[str, Any]) -> list[Finding]:
     """CG020/CG021 for host paths hidden behind a named volume's driver_opts."""
     binds = _bind_volumes(data)
-    services = data.get("services")
-    if not binds or not isinstance(services, dict):
+    if not binds:
         return []
     out: list[Finding] = []
-    for name, svc in services.items():
-        raw = svc.get("volumes") if isinstance(svc, dict) else None
+    for name, svc in iter_workloads(data):
+        raw = svc.get("volumes")
         if not isinstance(raw, list):
             continue
         for vol in raw:
@@ -267,7 +294,7 @@ def _check_bind_volumes(data: dict[str, Any]) -> list[Finding]:
                 continue
             device, volume_ro = binds[src]
             finding = _grade_host_mount(
-                str(name),
+                name,
                 device,
                 read_only=volume_ro or _is_read_only(mode),
                 via=f" (through named volume {src!r})",
@@ -410,6 +437,7 @@ def _check_device_cgroup_rules(name: str, svc: dict[str, Any]) -> list[Finding]:
 
 CHECKS: tuple[CheckFn, ...] = (
     _check_volumes,
+    _check_propagation,
     _check_api_socket,
     _check_devices,
     _check_device_cgroup_rules,

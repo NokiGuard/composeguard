@@ -1,6 +1,10 @@
 # A homelab stack where every service has at least one issue.
-# Designed to exercise every rule (CG001-CG073). Run:
+# Designed to exercise every rule (CG001-CG074). Run:
 #   composeguard examples/insecure-compose.yml
+
+# Config from someone else's registry, re-fetched on every run.
+include:
+  - oci://ghcr.io/example/monitoring-stack:latest
 
 services:
   # Reverse proxy: unpinned image, sensitive host mount, ports on 0.0.0.0,
@@ -47,6 +51,8 @@ services:
     image: jellyfin/jellyfin
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
+    volumes:
+      - /mnt/media:/media:rshared
 
   # Database with secrets pasted directly into env, a guessable fallback
   # password, logins switched off entirely, logging turned off,
@@ -65,14 +71,18 @@ services:
       GITHUB_TOKEN: ghp_abcdefghijklmnopqrstuv0123456789
       REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-changeme}
       POSTGRES_HOST_AUTH_METHOD: trust
+    post_start:
+      - command: chown -R postgres /backups
+        privileged: true
     ports:
       - "5432:5432"
 
-  # CI runner built in-place: secret baked into the image via build args,
+  # CI runner built from a moving branch, on the host network: secret baked into the image via build args,
   # SELinux confinement off, and piggybacking on the db's network namespace.
   ci:
     build:
-      context: ./ci
+      context: https://github.com/example/ci-runner.git#main
+      network: host
       args:
         NPM_TOKEN: hunter2-registry-token
     security_opt:
@@ -91,3 +101,8 @@ services:
       - "2375:2375"
     volumes:
       - ~/.ssh:/root/.ssh:ro
+
+  # Not a container at all: Compose runs this script on the host.
+  tunnel:
+    provider:
+      type: ./tunnel.sh
