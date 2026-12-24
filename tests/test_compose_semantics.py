@@ -26,7 +26,7 @@ def _analyze(tmp_path: Path, snippet: str) -> list[Finding]:
         ("volumes: ['${SOCK:-/var/run/docker.sock}:/var/run/docker.sock']", "CG020"),
         ("volumes: [{type: bind, source: '${D:-/etc}', target: /d}]", "CG021"),
         ("devices: ['${DISK:-/dev/sda}:/dev/sda']", "CG022"),
-        ("environment: {POSTGRES_PASSWORD: '${DB_PASS:-changeme123}'}", "CG030"),
+        ("environment: {POSTGRES_PASSWORD: '${DB_PASS:-changeme123}'}", "CG034"),
         ("environment: {DB: 'postgres://u:${PW:-hunter2}@db/x'}", "CG030"),
         ("environment: {X: '${GH:-ghp_abcdefghijklmnopqrstuv}'}", "CG031"),
         ("build: {args: {NPM_TOKEN: '${T:-abcd1234}'}}", "CG032"),

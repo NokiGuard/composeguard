@@ -6,7 +6,7 @@ GitHub and forums and rarely audit them.
 
 ## What it catches
 
-28 rules across the most common docker-compose security issues:
+39 rules across the most common docker-compose security issues:
 
 - `privileged: true`, dangerous capabilities (tiered SYS_ADMIN → SYSLOG), and `cap_add` without `cap_drop: [ALL]`
 - Container-engine socket exposure — docker.sock in both `/var/run` and `/run` forms, rootless/per-user sockets, containerd/podman/CRI-O/balena sockets, and parent-dir mounts that contain them (read-only doesn't help)
@@ -14,13 +14,15 @@ GitHub and forums and rarely audit them.
 - Explicit `user: root` / `user: "0"`
 - Host devices passed into containers, tiered by risk — `/dev/mem` is critical, raw disks are high, GPU/USB peripherals are low
 - Permissive `device_cgroup_rules` (`a *:* rwm`)
-- AppArmor, seccomp, or SELinux disabled via `security_opt`
+- AppArmor, seccomp, or SELinux disabled via `security_opt`, privileged builds, and privileged lifecycle hooks
 - Missing `read_only`, missing `no-new-privileges:true`
-- Unpinned images (`:latest` or no tag)
+- Unpinned images (`:latest` or no tag), builds from a moving git branch, remote `include:` files, and `provider` programs that run on the host
 - Secrets pasted inline in environment variables or `build.args` — including token-shape detection (GitHub/AWS/Slack/GitLab tokens, JWTs, PEM keys) regardless of the variable name, and passwords embedded in URLs (`postgres://user:pass@db`)
+- Default or guessable passwords (`${DB_PASSWORD:-changeme}`), and secrets in commands, health checks, inline configs, or mount options
+- Logins switched off (`POSTGRES_HOST_AUTH_METHOD=trust`, Traefik `--api.insecure`), and the Docker API served over TCP
 - Ports published on all interfaces (IPv4 `0.0.0.0` and IPv6 `::`)
 - Missing CPU/memory limits, OOM killer disabled, logging driver `none`
-- Dangerous mounts of sensitive host paths (`/`, `/etc`, `/root`, `/var/lib/docker`, kernel/system surfaces)
+- Dangerous mounts of sensitive host paths (`/`, `/etc`, `/root`, `/var/lib/docker`, kernel/system surfaces), and of your credentials (`~/.ssh`, `~/.aws`, `~/.kube`)
 - Relaxed network sysctls (`net.ipv4.ip_forward=1`)
 
 Four severity levels (`critical`, `high`, `medium`, `low`), graded by how
