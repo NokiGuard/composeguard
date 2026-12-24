@@ -34,6 +34,12 @@ untrusted sources. The tool is designed with these guarantees:
   error, not a crash.
 - No network calls are made.
 - No subprocess execution.
-- File access is read-only and limited to user-supplied paths.
+- File access is read-only and limited to user-supplied paths, plus
+  `.composeguard.yml` in the current directory. When a folder is scanned,
+  linked folders inside it are not followed.
+- A project being checked can't hide its own findings: a `.composeguard.yml`
+  next to the checked file is never used, and the number of ignored findings
+  is always printed. (Running composeguard from inside an untrusted project
+  does use that project's file; `--no-config` prevents it.)
 
 If you find a way to violate any of these guarantees, please report it.

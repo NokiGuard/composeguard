@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from composeguard.checks import ALL_CHECKS, ALL_PROJECT_CHECKS
 from composeguard.checks._values import iter_workloads
@@ -13,7 +13,16 @@ from composeguard.loader import load_compose
 # (no_implicit_reexport) and for CodeQL's unused-import analysis alike.
 from composeguard.models import Analysis, Finding, Severity
 
-__all__ = ["MAX_FILE_BYTES", "Analysis", "Finding", "Severity", "analyze", "analyze_file"]
+__all__ = [
+    "MAX_FILE_BYTES",
+    "Analysis",
+    "Finding",
+    "Severity",
+    "analyze",
+    "analyze_file",
+    "analyze_stream",
+    "read_yaml",
+]
 
 MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB hard cap on input size
 
@@ -21,12 +30,16 @@ MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB hard cap on input size
 # --- file loading -----------------------------------------------------------
 
 
-def _read_compose(path: Path) -> dict[str, Any]:
+def read_yaml(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError("not a file, or does not exist")
-    # Bounded read rather than trusting stat(): the file may be growing.
     with path.open("rb") as fh:
-        raw = fh.read(MAX_FILE_BYTES + 1)
+        return _read_stream(fh)
+
+
+def _read_stream(stream: BinaryIO) -> dict[str, Any]:
+    # Bounded read rather than trusting stat(): the file may be growing.
+    raw = stream.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES:
         raise ValueError(f"File too large (limit {MAX_FILE_BYTES} bytes).")
     try:
@@ -104,7 +117,15 @@ def analyze(path: Path) -> Analysis:
 
     Raises OSError or ValueError when the file can't be read or has no services.
     """
-    data = _read_compose(path)
+    return _analyze_data(read_yaml(path))
+
+
+def analyze_stream(stream: BinaryIO) -> Analysis:
+    """Like analyze(), for a file that is already open, such as standard input."""
+    return _analyze_data(_read_stream(stream))
+
+
+def _analyze_data(data: dict[str, Any]) -> Analysis:
     findings: list[Finding] = []
     _require_workloads(data)
     for name, svc in iter_workloads(data):
