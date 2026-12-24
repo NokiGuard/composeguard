@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from composeguard.checks._values import scalar_str
+from composeguard.checks._values import is_true, scalar_str
 from composeguard.models import CheckFn, Finding, Severity
 
 # --- CG001 / CG002 / CG003 / CG005: privilege & namespace flags -------------
 
 
 def _check_privileged(name: str, svc: dict[str, Any]) -> list[Finding]:
-    if svc.get("privileged") is True:
+    if is_true(svc.get("privileged")):
         return [
             Finding(
                 "CG001",
@@ -139,7 +139,7 @@ def _check_no_new_privs(name: str, svc: dict[str, Any]) -> list[Finding]:
 
 
 def _check_read_only(name: str, svc: dict[str, Any]) -> list[Finding]:
-    if svc.get("read_only") is True:
+    if is_true(svc.get("read_only")):
         return []
     return [Finding("CG007", Severity.LOW, "read_only filesystem not enabled", name)]
 

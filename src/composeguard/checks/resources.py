@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from composeguard.checks._values import is_true
 from composeguard.models import CheckFn, Finding, Severity
 
 # --- CG050: resource limits -------------------------------------------------
@@ -33,7 +34,7 @@ def _check_resource_limits(name: str, svc: dict[str, Any]) -> list[Finding]:
 
 
 def _check_oom_kill_disable(name: str, svc: dict[str, Any]) -> list[Finding]:
-    if svc.get("oom_kill_disable") is True:
+    if is_true(svc.get("oom_kill_disable")):
         return [
             Finding(
                 "CG051",

@@ -62,8 +62,8 @@ LOW      examples/insecure-compose.yml::media  CG050  no memory or CPU limit set
 LOW      examples/insecure-compose.yml::db  CG006  missing security_opt 'no-new-privileges:true' (lets setuid binaries escalate)
 LOW      examples/insecure-compose.yml::db  CG007  read_only filesystem not enabled
 CRITICAL examples/insecure-compose.yml::db  CG023  device_cgroup_rules 'a *:* rwm' allows access to all host devices
-MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'POSTGRES_PASSWORD' looks like a secret with an inline value (use secrets/.env)
-MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'API_KEY' looks like a secret with an inline value (use secrets/.env)
+MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'POSTGRES_PASSWORD' looks like a secret with an inline or default value (use secrets/.env)
+MEDIUM   examples/insecure-compose.yml::db  CG030  env var 'API_KEY' looks like a secret with an inline or default value (use secrets/.env)
 HIGH     examples/insecure-compose.yml::db  CG031  env var 'GITHUB_TOKEN' contains what looks like a GitHub token (use secrets/.env)
 MEDIUM   examples/insecure-compose.yml::db  CG040  port '5432:5432' published on all interfaces (use a '127.0.0.1:' prefix)
 LOW      examples/insecure-compose.yml::db  CG050  no memory or CPU limit set (one runaway container can OOM the host)
@@ -93,9 +93,9 @@ magenta, HIGH = bold red, MEDIUM = yellow, LOW = grey).
 | `db` | passwords pasted as inline env vars (CG030), a real GitHub-token shape (CG031, HIGH regardless of the key name), an all-devices cgroup rule (CG023, CRITICAL), OOM killer and logging both turned off (CG051/CG052) |
 | `ci` | registry token baked into image layers via `build.args` (CG032), SELinux confinement off (CG061), and piggybacking on the db's network namespace (CG072) |
 
-The `LOW` findings (CG006/CG007/CG011/CG050) fire on every service in the
-bad file because the hardened defaults aren't set — by default they
-don't fail the run, but they show up as a punch list.
+CG006, CG007 and CG050 (all `LOW`) fire on every service in the bad file
+because the hardened defaults aren't set — by default they don't fail the
+run, but they show up as a punch list.
 
 ## What `composeguard` says about the hardened file
 

@@ -8,7 +8,7 @@ sandbox), so per-service finding ordering is deterministic.
 from __future__ import annotations
 
 from composeguard.checks import image, mounts, network, privilege, resources, sandbox, secrets
-from composeguard.models import CheckFn
+from composeguard.models import CheckFn, ProjectCheckFn
 
 ALL_CHECKS: tuple[CheckFn, ...] = (
     *privilege.CHECKS,
@@ -19,3 +19,6 @@ ALL_CHECKS: tuple[CheckFn, ...] = (
     *resources.CHECKS,
     *sandbox.CHECKS,
 )
+
+# Run once per file, after every per-service check.
+ALL_PROJECT_CHECKS: tuple[ProjectCheckFn, ...] = (*mounts.PROJECT_CHECKS,)

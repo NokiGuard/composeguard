@@ -23,12 +23,12 @@ The CLI's `--fail-on` defaults to `high`; CRITICAL outranks HIGH, so the default
 | CG009 | high | `userns_mode: host` |
 | CG010 | medium | unpinned image (`:latest` or no tag; digests always pass). Skipped when `build:` is set — `image:` then just names the built result |
 | CG011 | low | `cap_add` is set without `cap_drop: [ALL]` (defense-in-depth) |
-| CG020 | critical | container-engine socket exposure: docker.sock (`/var/run` and `/run` forms), containerd, podman, CRI-O, balena sockets, and parent-dir mounts (`/run`, `/var/run`, `/run/containerd`, …) that contain them. Socket filenames also match under any prefix, so rootless/per-user engines (`/run/user/1000/docker.sock`, `${XDG_RUNTIME_DIR}/…`, `~/.docker/run/docker.sock`) are caught. Fires on read-only mounts too — ro does not block socket API calls |
-| CG021 | critical … low | mount of sensitive host path. `/` = critical writable / high ro; `/etc`, `/root`, `/var/lib/docker` = high (rw or ro); kernel/system paths (`/sys`, `/proc`, `/dev`, `/usr`, `/lib*`, `/sbin`, `/bin`, `/boot`) = high writable / medium read-only; `/var`, `/home` = medium writable / low read-only. Paths are lexically normalized first (`..`, `//`), and short-form mode is parsed as a comma list (`ro,z` is read-only) |
-| CG022 | critical / high / medium / low | host device passed via `devices:`, tiered: `/dev/mem`, `/dev/kmem`, `/dev/port` = critical; raw disks (`/dev/sd*`, `/dev/hd*`, `/dev/nvme*`, `/dev/vd*`, `/dev/xvd*`, `/dev/mapper/*`, `/dev/dm-*`, `/dev/loop*`, `/dev/md*`) = high; `/dev/kvm`, `/dev/net/tun`, `/dev/fuse` = medium; peripherals (`/dev/dri*`, `/dev/snd*`, `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/video*`, `/dev/usb*`, `/dev/bus/usb*`, `/dev/input*`, `/dev/hidraw*`, `/dev/nvidia*`, `/dev/serial/*`, `/dev/ttyS*`, `/dev/ttyAMA*`, `/dev/gpiomem`, `/dev/apex_*`) = low; anything else under `/dev/` = medium |
+| CG020 | critical | container-engine socket exposure: docker.sock (`/var/run` and `/run` forms), containerd, podman, CRI-O, balena sockets, and parent-dir mounts (`/run`, `/var/run`, `/run/containerd`, …) that contain them. Socket filenames also match under any prefix, so rootless/per-user engines (`/run/user/1000/docker.sock`, `${XDG_RUNTIME_DIR}/…`, `~/.docker/run/docker.sock`) are caught. Also `use_api_socket: true`, and named volumes whose `driver_opts` bind one of these paths. Fires on read-only mounts too — ro does not block socket API calls |
+| CG021 | critical … low | mount of sensitive host path. `/` = critical writable / high ro; `/etc`, `/root`, `/var/lib/docker` = high (rw or ro); kernel/system paths (`/sys`, `/proc`, `/dev`, `/usr`, `/lib*`, `/sbin`, `/bin`, `/boot`) = high writable / medium read-only; `/var`, `/home` = medium writable / low read-only. Paths are lexically normalized first (`..`, `//`), and short-form mode is parsed as a comma list (`ro,z` is read-only). Named volumes with bind `driver_opts` are graded by their `device`; anonymous volumes (container path only) are not host mounts. Read-only mounts of `/etc/localtime`, `/etc/timezone`, `/etc/ssl/certs` and `/usr/share/zoneinfo` are not flagged |
+| CG022 | critical / high / medium / low | host device passed via `devices:`, tiered: all of `/dev`, `/dev/mem`, `/dev/kmem`, `/dev/port` = critical; raw disks (`/dev/sd*`, `/dev/hd*`, `/dev/nvme*`, `/dev/vd*`, `/dev/xvd*`, `/dev/mapper/*`, `/dev/dm-*`, `/dev/loop*`, `/dev/md*`, `/dev/mmcblk*`, `/dev/disk/*`, `/dev/sg*`, `/dev/nbd*`, `/dev/zd*`, `/dev/bcache*`) = high; `/dev/kvm`, `/dev/net/tun`, `/dev/fuse` = medium; peripherals (`/dev/dri*`, `/dev/snd*`, `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/video*`, `/dev/usb*`, `/dev/bus/usb*`, `/dev/input*`, `/dev/hidraw*`, `/dev/nvidia*`, `/dev/serial/*`, `/dev/ttyS*`, `/dev/ttyAMA*`, `/dev/gpiomem`, `/dev/apex_*`) = low; anything else under `/dev/` = medium |
 | CG023 | critical / medium | `device_cgroup_rules`: type `a` or `*:*` major:minor = critical (all-device access with default CAP_MKNOD); any other rule = medium |
-| CG030 | medium | secret-looking env var key (PASSWORD/SECRET/TOKEN/API_KEY/etc.) with an inline value, or any env value embedding a password in a URL (`postgres://u:pw@db`). Keys ending `_FILE`/`_PATH`/`_DIR` (secret references) and flag values (`true`/`false`/`yes`/`no`/`on`/`off`) are not flagged. Values starting with `$` (`${VAR}` or `$VAR` interpolation) are placeholders, not flagged — this also skips literal `$…` values like bcrypt hashes (accepted tradeoff). Suppressed when CG031 fires on the same var |
-| CG031 | high | env value matching a known token shape regardless of key name: GitHub (`gh[pousr]_`, `github_pat_`), AWS key IDs (`AKIA`/`ASIA`), `sk-…` API keys, Slack `xox*`, GitLab `glpat-`, JWTs, PEM private-key blocks |
+| CG030 | medium | secret-looking env var key (PASSWORD/SECRET/TOKEN/API_KEY/etc.) with an inline value, or any env value embedding a password in a URL (`postgres://u:pw@db`). Keys ending `_FILE`/`_PATH`/`_DIR` (secret references) and flag values (`true`/`false`/`yes`/`no`/`on`/`off`) are not flagged. The default in `${VAR:-default}` is a committed literal, so it is checked. Other values starting with `$` (`${VAR}` or `$VAR` interpolation) are placeholders, not flagged — this also skips literal `$…` values like bcrypt hashes (accepted tradeoff). Suppressed when CG031 fires on the same var |
+| CG031 | high | env value matching a known token shape regardless of key name: GitHub (`gh[pousr]_`, `github_pat_`), AWS key IDs (`AKIA`/`ASIA`), `sk-…` API keys (vendor-prefixed or an unbroken run with a digit, so `sk-learn-…` is not one), Slack `xox*`, GitLab `glpat-`, JWTs, PEM private-key blocks |
 | CG032 | high / medium | same secret detection applied to `build.args` (token shape = high, key-name or URL-password match = medium) — build args are baked into image layers |
 | CG040 | medium | port published to all interfaces: no `host_ip`, `0.0.0.0`, or IPv6 `::` (short form `":::8080:80"` included; bracketed hosts like `[::1]` parse correctly) |
 | CG050 | low | no memory or CPU limit set |
@@ -40,6 +40,8 @@ The CLI's `--fail-on` defaults to `high`; CRITICAL outranks HIGH, so the default
 | CG071 | medium | `uts: host` |
 | CG072 | medium | `network_mode:` or `pid:` joined to another container (`container:…` / `service:…`) |
 | CG073 | low | dangerous-but-namespaced sysctls: `net.ipv4.ip_unprivileged_port_start=0`, `net.ipv4.ip_forward=1`. Deliberately tiny set — Docker rejects non-namespaced sysctls, so `kernel.*` escape vectors can't appear in a working compose file |
+
+`pre_start` steps are checked like services, reported as `service.pre_start[N]`, except for CG006/CG007/CG008/CG011/CG050: steps inherit whatever they don't declare, and running as root is the usual reason to have one.
 
 Note: CG011 lives in the capability logic (privilege band) despite its ID — a pre-existing ID/band mismatch, kept for stability.
 
@@ -80,10 +82,11 @@ Single-purpose CLI; the core is small.
 src/composeguard/
 ├── cli.py        # argparse, exit-code logic, --fail-on threshold, --ignore, ANSI coloring
 ├── models.py     # Severity, Finding, CheckFn type alias
-├── analyzer.py   # YAML loading + orchestration loop; re-exports Severity/Finding
+├── loader.py     # Compose-aware safe YAML: !reset/!override, duplicate keys, multi-doc merge, ${VAR:-default}
+├── analyzer.py   # file reading + orchestration loop (services, pre_start steps, project checks); re-exports Severity/Finding
 └── checks/       # one module per rule band, each exposing a CHECKS tuple
-    ├── __init__.py   # ALL_CHECKS = concatenation of every module's CHECKS
-    ├── _values.py    # scalar_str: safe stringification of untrusted YAML values
+    ├── __init__.py   # ALL_CHECKS (per service) and ALL_PROJECT_CHECKS (whole document)
+    ├── _values.py    # scalar_str, is_true, resolve_defaults: reading untrusted YAML values
     ├── privilege.py  # CG001-CG009, CG011, CG070-CG073
     ├── image.py      # CG010
     ├── mounts.py     # CG020-CG023
@@ -93,16 +96,19 @@ src/composeguard/
     └── sandbox.py    # CG060-CG061
 ```
 
-`analyzer.analyze_file(path)` is the single entry point used by `cli.main`. It returns `list[Finding]`; each `Finding` has a stable `rule_id` (`CG###`), a `Severity`, a `message`, and a service name. Import `Severity`/`Finding` from `composeguard.analyzer` (backwards-compatible re-export) or `composeguard.models`. The CLI exits 1 when any finding meets or exceeds `--fail-on` (default `high`), and 2 when any input file could not be analyzed (missing, unreadable, invalid YAML) — this is the contract callers (CI users) depend on, so don't break it without bumping the major version.
+`analyzer.analyze_file(path)` is the single entry point used by `cli.main`. It returns `list[Finding]`; each `Finding` has a stable `rule_id` (`CG###`), a `Severity`, a `message`, and a service name. Import `Severity`/`Finding` from `composeguard.analyzer` (backwards-compatible re-export) or `composeguard.models`. The CLI exits 1 when any finding meets or exceeds `--fail-on` (default `high`), and 2 when any input file could not be analyzed (missing, unreadable, invalid YAML, no services) — this is the contract callers (CI users) depend on, so don't break it without bumping the major version.
 
 ## Security invariants (do not violate)
 
 This tool parses YAML from untrusted sources (random GitHub repos, forum posts). The following hold across every change and are reflected in `SECURITY.md`:
 
-- **`yaml.safe_load` only** — never `yaml.load`, never custom loaders that resolve tags.
+- **`SafeLoader` only** — all parsing goes through `loader.load_compose`, a `yaml.SafeLoader` subclass. Never `yaml.load`/`unsafe_load`, and never a constructor that builds anything but plain data. The only custom tags are Compose's `!reset` and `!override`.
+- **Merges are budgeted** (`MAX_MERGED_ENTRIES` in `loader.py`). `<<` and multi-document merges copy entries, so nested aliases can explode without any stringification. New code that copies containers must spend from the budget or visit each container once.
 - **1 MiB input cap** (`MAX_FILE_BYTES` in `analyzer.py`). Reject larger files before parsing.
 - **Never `str()`/`repr()`/f-string a non-scalar YAML value.** YAML aliases let a ~500-byte file describe a 10⁹-element structure; `safe_load` builds it cheaply by sharing references, and stringifying is what expands it (billion laughs). Use `checks._values.scalar_str`, which returns `None` for containers. `test_alias_bomb_does_not_expand` guards this.
-- **Parse failures are `ValueError`s, not crashes.** `_read_compose` converts YAML, UTF-8 and nesting-depth errors; the CLI reports them on stderr, keeps going, and exits 2.
+- **Parse failures are `ValueError`s, not crashes.** `load_compose` and `_read_compose` convert YAML, UTF-8 and nesting-depth errors; the CLI reports them on stderr, keeps going, and exits 2. An unexpected exception in a rule is also exit 2, never 1.
+- **Nothing to check is an error, not clean.** No `services:`, an empty one, or a non-mapping service raises `ValueError` (exit 2).
+- **Escape untrusted text at output.** Everything from the file (names, paths, messages) goes through `cli._safe` before printing.
 - **No network calls.** No `requests`, `httpx`, `urllib.request` etc.
 - **No subprocess execution.** No `subprocess`, `os.system`, shell-outs.
 - **Read-only file access** to user-supplied paths. No writes outside `tmp_path` in tests.
@@ -111,7 +117,7 @@ If a feature seems to need any of these, stop and discuss with the user first.
 
 ## Adding a new rule
 
-1. Write a `_check_*(name, svc) -> list[Finding]` function in the right `checks/` module and add it to that module's `CHECKS` tuple. Severity-graded rules use a module-level lookup table (see `_CAP_SEVERITY`, `_SENSITIVE_PATHS`, `_DEVICE_SEVERITY`, `_TOKEN_PATTERNS`).
+1. Write a `_check_*(name, svc) -> list[Finding]` function in the right `checks/` module and add it to that module's `CHECKS` tuple. A rule that needs top-level sections (`volumes:`, `secrets:`) takes the whole document instead and goes in `PROJECT_CHECKS`. Values arrive with `${VAR:-default}` already resolved; use `is_true` for booleans, since Compose accepts `"true"`. Severity-graded rules use a module-level lookup table (see `_CAP_SEVERITY`, `_SENSITIVE_PATHS`, `_DEVICE_SEVERITY`, `_TOKEN_PATTERNS`).
 2. Pick the next free `CG###` id. Convention:
    - `CG001–CG009`: process-privilege / namespace flags (`privileged`, host namespaces, `user:root`, `userns_mode`, hardening flags) — **full**; overflow goes to CG070+
    - `CG010–CG019`: image / supply-chain (unpinned tags, missing digest, `:latest`)
@@ -122,7 +128,7 @@ If a feature seems to need any of these, stop and discuss with the user first.
    - `CG060–CG069`: MAC / sandbox bypass (AppArmor, seccomp, SELinux)
    - `CG070–CG079`: namespace / cgroup / kernel-tunable sharing (overflow of the full CG001–009 band)
 3. Assign severity by criticality × exploitability: `critical` = hands over the host outright; `high` = strong escape/takeover surface; `medium` = meaningful weakening; `low` = hygiene/defense-in-depth. Rules that fire on the *absence* of hardening (like CG006/CG007/CG050) must be low, or the tool becomes too noisy to gate CI.
-4. Add a positive test (rule fires, with the expected severity) and a negative test (rule does not fire on a clean config) in `tests/test_checks.py`. The `HARDENED_SERVICE` constant in `tests/helpers.py` is the negative-baseline; the new rule must not fire on it — prefer rules that only fire on explicitly-present misconfiguration. If you add a new missing-X rule, update `HARDENED_SERVICE` in the same commit.
+4. Add a positive test (rule fires, with the expected severity) and a negative test (rule does not fire on a clean config) in `tests/test_checks.py`. The `HARDENED_SERVICE` constant in `tests/helpers.py` is the negative-baseline (graded tables have their expected values spelled out in `tests/test_severities.py`); the new rule must not fire on it — prefer rules that only fire on explicitly-present misconfiguration. If you add a new missing-X rule, update `HARDENED_SERVICE` in the same commit.
 5. If the rule changes CLI behavior or output, update `tests/test_cli.py`, the rule table here, the rule list in `README.md`, and the bad/good fixtures in `examples/` (regenerate `examples/README.md` output by actually running the CLI — don't hand-edit).
 
 ## Distribution

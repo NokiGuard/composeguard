@@ -5,7 +5,8 @@ from __future__ import annotations
 import posixpath
 from typing import Any
 
-from composeguard.models import CheckFn, Finding, Severity
+from composeguard.checks._values import is_true
+from composeguard.models import CheckFn, Finding, ProjectCheckFn, Severity
 
 # --- CG020: container-engine socket exposure ---------------------------------
 
@@ -82,18 +83,25 @@ _SENSITIVE_PATHS: dict[str, tuple[Severity, Severity]] = {
 }
 
 
+# Longest prefix first, so '/etc/foo' matches '/etc' before '/'.
+_SENSITIVE_PATHS_BY_LENGTH = sorted(_SENSITIVE_PATHS.items(), key=lambda kv: -len(kv[0]))
+
+# World-readable, non-secret files that containers routinely mount read-only.
+# Mounting them writable is still graded like the rest of /etc and /usr.
+_BENIGN_READ_ONLY = ("/etc/localtime", "/etc/timezone", "/etc/ssl/certs", "/usr/share/zoneinfo")
+
+
 def _parse_volume(vol: object) -> tuple[str | None, str | None, str | None]:
     """Return (source, target, mode) for short or long compose volume forms."""
     if isinstance(vol, str):
         parts = vol.split(":")
-        src = parts[0] if len(parts) >= 1 else None
-        tgt = parts[1] if len(parts) >= 2 else None
-        mode = parts[2] if len(parts) >= 3 else None
-        return src, tgt, mode
+        if len(parts) == 1:
+            return None, parts[0], None  # anonymous volume: container path only
+        return parts[0], parts[1], parts[2] if len(parts) >= 3 else None
     if isinstance(vol, dict):
         src = vol.get("source") if isinstance(vol.get("source"), str) else None
         tgt = vol.get("target") if isinstance(vol.get("target"), str) else None
-        mode = "ro" if vol.get("read_only") is True else "rw"
+        mode = "ro" if is_true(vol.get("read_only")) else "rw"
         return src, tgt, mode
     return None, None, None
 
@@ -103,46 +111,111 @@ def _is_read_only(mode: str | None) -> bool:
     return mode is not None and not {"ro", "readonly"}.isdisjoint(mode.split(","))
 
 
+def _is_under(path: str, parent: str) -> bool:
+    return path == parent or path.startswith(parent + "/")
+
+
+def _grade_host_mount(name: str, src: str, *, read_only: bool, via: str = "") -> Finding | None:
+    """Grade a bind mount of host path `src`; `via` is appended to the message."""
+    sock = _engine_socket_hit(src)
+    if sock is not None:
+        return Finding(
+            "CG020",
+            Severity.CRITICAL,
+            f"mount of {src!r}{via} exposes the container engine socket ({sock}) — "
+            "root on the host via the engine API; read-only does not help",
+            name,
+        )
+    if not src.startswith("/"):
+        return None  # named volume or relative path
+    host_path = _clean_path(src)
+    if read_only and any(_is_under(host_path, benign) for benign in _BENIGN_READ_ONLY):
+        return None
+    for sensitive_path, (rw_sev, ro_sev) in _SENSITIVE_PATHS_BY_LENGTH:
+        if _is_under(host_path, sensitive_path):
+            qualifier = "read-only" if read_only else "writable"
+            return Finding(
+                "CG021",
+                ro_sev if read_only else rw_sev,
+                f"{qualifier} mount of sensitive host path {src!r}{via}",
+                name,
+            )
+    return None
+
+
 def _check_volumes(name: str, svc: dict[str, Any]) -> list[Finding]:
     raw = svc.get("volumes") or []
     if not isinstance(raw, list):
         return []
-    # Match longest path prefix first so '/etc/foo' matches '/etc' before '/'.
-    sorted_paths = sorted(_SENSITIVE_PATHS.items(), key=lambda kv: -len(kv[0]))
     out: list[Finding] = []
     for vol in raw:
         src, _tgt, mode = _parse_volume(vol)
         if not src:
             continue
-        sock = _engine_socket_hit(src)
-        if sock is not None:
-            out.append(
-                Finding(
-                    "CG020",
-                    Severity.CRITICAL,
-                    f"mount of {src!r} exposes the container engine socket ({sock}) — "
-                    "root on the host via the engine API; read-only does not help",
-                    name,
-                )
+        finding = _grade_host_mount(name, src, read_only=_is_read_only(mode))
+        if finding is not None:
+            out.append(finding)
+    return out
+
+
+def _check_api_socket(name: str, svc: dict[str, Any]) -> list[Finding]:
+    """Flag use_api_socket: Compose bind-mounts the engine socket for it."""
+    if is_true(svc.get("use_api_socket")):
+        return [
+            Finding(
+                "CG020",
+                Severity.CRITICAL,
+                "use_api_socket: true mounts the container engine socket and the host's "
+                "registry credentials — root on the host via the engine API",
+                name,
             )
+        ]
+    return []
+
+
+def _bind_volumes(data: dict[str, Any]) -> dict[str, tuple[str, bool]]:
+    """Named volumes that are really bind mounts: name -> (host path, read-only)."""
+    volumes = data.get("volumes")
+    if not isinstance(volumes, dict):
+        return {}
+    out: dict[str, tuple[str, bool]] = {}
+    for vol_name, vol in volumes.items():
+        opts = vol.get("driver_opts") if isinstance(vol, dict) else None
+        if not isinstance(vol_name, str) or not isinstance(opts, dict):
             continue
-        if not src.startswith("/"):
-            continue  # named volume or relative path
-        host_path = _clean_path(src)
-        for sensitive_path, (rw_sev, ro_sev) in sorted_paths:
-            if host_path == sensitive_path or host_path.startswith(sensitive_path + "/"):
-                ro = _is_read_only(mode)
-                sev = ro_sev if ro else rw_sev
-                qualifier = "read-only" if ro else "writable"
-                out.append(
-                    Finding(
-                        "CG021",
-                        sev,
-                        f"{qualifier} mount of sensitive host path {src!r}",
-                        name,
-                    )
-                )
-                break
+        device, flags = opts.get("device"), opts.get("o")
+        if not isinstance(device, str) or not isinstance(flags, str):
+            continue
+        flag_set = {f.strip() for f in flags.split(",")}
+        if not flag_set.isdisjoint({"bind", "rbind"}):
+            out[vol_name] = (device, "ro" in flag_set)
+    return out
+
+
+def _check_bind_volumes(data: dict[str, Any]) -> list[Finding]:
+    """CG020/CG021 for host paths hidden behind a named volume's driver_opts."""
+    binds = _bind_volumes(data)
+    services = data.get("services")
+    if not binds or not isinstance(services, dict):
+        return []
+    out: list[Finding] = []
+    for name, svc in services.items():
+        raw = svc.get("volumes") if isinstance(svc, dict) else None
+        if not isinstance(raw, list):
+            continue
+        for vol in raw:
+            src, _tgt, mode = _parse_volume(vol)
+            if src not in binds:
+                continue
+            device, volume_ro = binds[src]
+            finding = _grade_host_mount(
+                str(name),
+                device,
+                read_only=volume_ro or _is_read_only(mode),
+                via=f" (through named volume {src!r})",
+            )
+            if finding is not None:
+                out.append(finding)
     return out
 
 
@@ -165,6 +238,12 @@ _DEVICE_SEVERITY: tuple[tuple[str, Severity, str], ...] = (
     ("/dev/dm-", Severity.HIGH, "raw disk access — host filesystem compromise"),
     ("/dev/loop", Severity.HIGH, "raw disk access — host filesystem compromise"),
     ("/dev/md", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/mmcblk", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/disk/", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/sg", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/nbd", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/zd", Severity.HIGH, "raw disk access — host filesystem compromise"),
+    ("/dev/bcache", Severity.HIGH, "raw disk access — host filesystem compromise"),
     # Kernel subsystem endpoints: real attack surface, not instant compromise.
     ("/dev/kvm", Severity.MEDIUM, "hypervisor interface exposure"),
     ("/dev/net/tun", Severity.MEDIUM, "network tunnel interface exposure"),
@@ -192,6 +271,9 @@ _DEVICE_DEFAULT = (Severity.MEDIUM, "kernel surface exposure")
 
 
 def _grade_device(host_dev: str) -> tuple[Severity, str]:
+    if host_dev == "/dev":
+        # Docker walks a directory and passes through every device in it.
+        return Severity.CRITICAL, "every host device, including disks and memory"
     for prefix, sev, why in sorted(_DEVICE_SEVERITY, key=lambda t: -len(t[0])):
         if host_dev.startswith(prefix):
             return sev, why
@@ -210,8 +292,8 @@ def _check_devices(name: str, svc: dict[str, Any]) -> list[Finding]:
         elif isinstance(dev, dict):
             src = dev.get("source")
             host_dev = src if isinstance(src, str) else None
-        if host_dev and host_dev.startswith("/dev/"):
-            sev, why = _grade_device(host_dev)
+        if host_dev and _is_under(_clean_path(host_dev), "/dev"):
+            sev, why = _grade_device(_clean_path(host_dev))
             out.append(
                 Finding(
                     "CG022",
@@ -263,6 +345,9 @@ def _check_device_cgroup_rules(name: str, svc: dict[str, Any]) -> list[Finding]:
 
 CHECKS: tuple[CheckFn, ...] = (
     _check_volumes,
+    _check_api_socket,
     _check_devices,
     _check_device_cgroup_rules,
 )
+
+PROJECT_CHECKS: tuple[ProjectCheckFn, ...] = (_check_bind_volumes,)

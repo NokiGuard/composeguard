@@ -385,6 +385,11 @@ services:
 # --- input-handling guards -------------------------------------------------
 
 
+def test_size_cap_is_one_mebibyte() -> None:
+    # Literal on purpose: raising the cap should be a deliberate act.
+    assert MAX_FILE_BYTES == 1_048_576
+
+
 def test_rejects_oversized_file(tmp_path: Path) -> None:
     p = tmp_path / "big.yml"
     p.write_bytes(b"x" * (MAX_FILE_BYTES + 1))
@@ -398,9 +403,24 @@ def test_rejects_non_mapping_root(tmp_path: Path) -> None:
         analyze_file(p)
 
 
-def test_empty_file_yields_no_findings(tmp_path: Path) -> None:
-    p = _write(tmp_path, "")
-    assert analyze_file(p) == []
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("", "No 'services:'"),
+        ("# only a comment\n", "No 'services:'"),
+        ("service:\n  app: {privileged: true}\n", "No 'services:'"),
+        ("app:\n  privileged: true\n", "No 'services:'"),
+        ("include: [other.yml]\n", "include"),
+        ("services:\n", "must be a mapping"),
+        ("services: {}\n", "is empty"),
+        ("services:\n  - privileged: true\n", "must be a mapping"),
+        ("services:\n  app:\n", "'app' must be a mapping"),
+        ("services:\n  app: [privileged]\n", "'app' must be a mapping"),
+    ],
+)
+def test_nothing_to_check_is_an_error_not_clean(tmp_path: Path, body: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        analyze_file(_write(tmp_path, body))
 
 
 def test_invalid_yaml_raises_value_error(tmp_path: Path) -> None:
