@@ -4,21 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from composeguard.checks._values import is_true
+from composeguard.checks._values import is_true, scalar_str
 from composeguard.models import CheckFn, Finding, Severity
 
 # --- CG050: resource limits -------------------------------------------------
 
 
+def _is_limit(value: object) -> bool:
+    """A limit of zero (0, "0", "0m", "0.0") means unlimited."""
+    text = scalar_str(value)
+    return text is not None and any(digit in text for digit in "123456789")
+
+
 def _check_resource_limits(name: str, svc: dict[str, Any]) -> list[Finding]:
-    if svc.get("mem_limit") or svc.get("cpus"):
+    if any(_is_limit(svc.get(key)) for key in ("mem_limit", "cpus", "cpu_quota")):
         return []
     deploy = svc.get("deploy")
     if isinstance(deploy, dict):
         resources = deploy.get("resources")
         if isinstance(resources, dict):
             limits = resources.get("limits")
-            if isinstance(limits, dict) and (limits.get("memory") or limits.get("cpus")):
+            if isinstance(limits, dict) and any(
+                _is_limit(limits.get(k)) for k in ("memory", "cpus")
+            ):
                 return []
     return [
         Finding(

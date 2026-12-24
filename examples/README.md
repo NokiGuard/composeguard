@@ -52,7 +52,7 @@ LOW      examples/insecure-compose.yml::monitor  CG007  read_only filesystem not
 HIGH     examples/insecure-compose.yml::monitor  CG008  user is set to root ('0') — drop privileges with a non-zero UID
 HIGH     examples/insecure-compose.yml::monitor  CG009  userns_mode: host disables user-namespace remapping (UID 0 maps to host root)
 MEDIUM   examples/insecure-compose.yml::monitor  CG071  uts: host shares the host UTS namespace (hostname/domain writable)
-LOW      examples/insecure-compose.yml::monitor  CG073  sysctl net.ipv4.ip_unprivileged_port_start=0 weakens network hardening
+LOW      examples/insecure-compose.yml::monitor  CG073  sysctl net.ipv4.ip_forward=1 weakens network hardening
 LOW      examples/insecure-compose.yml::monitor  CG050  no memory or CPU limit set (one runaway container can OOM the host)
 LOW      examples/insecure-compose.yml::media  CG006  missing security_opt 'no-new-privileges:true' (lets setuid binaries escalate)
 LOW      examples/insecure-compose.yml::media  CG007  read_only filesystem not enabled
@@ -88,7 +88,7 @@ magenta, HIGH = bold red, MEDIUM = yellow, LOW = grey).
 |---|---|
 | `proxy` | `nginx:latest` (CG010), `/etc` mounted into the container (CG021), 80/443 bound to all interfaces (CG040), AppArmor disabled (CG060) |
 | `manager` | `privileged: true` + `docker.sock` mount — either alone is root on the host, so both are CRITICAL (CG001 + CG020); plus the host cgroup namespace (CG070) |
-| `monitor` | host network/PID/IPC/UTS namespaces, `SYS_ADMIN` (CRITICAL) without `cap_drop: [ALL]`, explicit `user: 0`, `userns_mode: host`, and an unprivileged-port sysctl — sandbox effectively off (CG002–CG011, CG071, CG073) |
+| `monitor` | host network/PID/IPC/UTS namespaces, `SYS_ADMIN` (CRITICAL) without `cap_drop: [ALL]`, explicit `user: 0`, `userns_mode: host`, and an IP-forwarding sysctl — sandbox effectively off (CG002–CG011, CG071, CG073) |
 | `media` | host GPU device passed into the container (CG022) — deliberately LOW: `/dev/dri` passthrough is common for media stacks and comparatively benign, so it no longer fails a default CI gate |
 | `db` | passwords pasted as inline env vars (CG030), a real GitHub-token shape (CG031, HIGH regardless of the key name), an all-devices cgroup rule (CG023, CRITICAL), OOM killer and logging both turned off (CG051/CG052) |
 | `ci` | registry token baked into image layers via `build.args` (CG032), SELinux confinement off (CG061), and piggybacking on the db's network namespace (CG072) |

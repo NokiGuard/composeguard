@@ -22,6 +22,16 @@
 - Passing through all of `/dev` is critical, device paths are normalised, and
   SD cards, `/dev/disk/*` and other raw disks are high (CG022).
 
+- Secret names such as `DB_PASS`, `MYSQL_PWD`, `TS_AUTHKEY` and
+  `ENCRYPTION_KEY`; tokens inside a longer value (`Bearer …`); and passwords
+  starting with an escaped `$$` (CG030, CG031).
+- `/run/systemd`, `/run/dbus`, `/var/spool/cron`, other container engines'
+  data directories, and bare `~` (CG021).
+- Device rules for raw memory are critical and for disks high (CG023).
+- `systempaths=unconfined` (CG060), `label=type:spc_t` (CG061), joining another
+  container's IPC namespace (CG072), IP forwarding on all interfaces (CG073),
+  `AUDIT_READ` (CG004), and limits of `0` (CG050).
+
 ### Fixed: false alarms
 
 - Read-only mounts of `/etc/localtime`, `/etc/timezone`, `/etc/ssl/certs` and
@@ -29,10 +39,26 @@
 - Anonymous volumes such as `/run` are no longer treated as host mounts.
 - Names like `sk-learn-model-server` are no longer reported as API keys (CG031).
 - `read_only: "true"` no longer triggers CG007.
+- Settings that only describe a secret, such as `MAX_TOKENS` or
+  `PASSWORD_MIN_LENGTH`, and values under `/run/secrets/` (CG030).
+- Services that `extends:` another in the same file inherit its hardening.
+- `ip_unprivileged_port_start=0`, which is Docker's default (CG073).
+- Published ports under `network_mode: host`, where they have no effect (CG040).
+- `no-new-privileges` without a value (CG006), and image names that come
+  entirely from a variable (CG010).
+
+### Changed: severities
+
+- Capabilities that Docker grants by default (`SETUID`, `SETGID`,
+  `DAC_OVERRIDE`, `NET_RAW`, `SYS_CHROOT`, `AUDIT_WRITE`) are low instead of
+  medium, so `cap_drop: [ALL]` plus the few you need no longer scores worse
+  than keeping them all (CG004).
 
 ### Added
 
 - `!reset`, `!override` and multi-document files are supported.
+- A warning when a file uses `include:`, or `extends:` from another file,
+  because those files aren't checked. The exit code doesn't change.
 
 ### Security
 

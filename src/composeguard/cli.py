@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from composeguard import __version__
-from composeguard.analyzer import Finding, Severity, analyze_file
+from composeguard.analyzer import Finding, Severity, analyze
 
 # ANSI escapes. Stdlib-only on purpose — no `colorama` / `rich` dependency.
 _RESET = "\033[0m"
@@ -69,9 +69,9 @@ def _safe(text: str) -> str:
     )
 
 
-def _print_error(path: Path, message: str) -> None:
+def _print_note(level: str, path: Path, message: str) -> None:
     text = " ".join(message.split())
-    print(f"composeguard: error: {_safe(str(path))}: {_safe(text)}", file=sys.stderr)
+    print(f"composeguard: {level}: {_safe(str(path))}: {_safe(text)}", file=sys.stderr)
 
 
 def _format_finding(path: Path, finding: Finding, *, use_color: bool) -> str:
@@ -134,18 +134,21 @@ def main(argv: list[str] | None = None) -> int:
     errors = 0
     for path in args.files:
         try:
-            findings = analyze_file(path)
+            analysis = analyze(path)
         except (OSError, ValueError) as exc:
             # One unreadable file shouldn't hide findings in the others.
-            _print_error(path, str(exc))
+            _print_note("error", path, str(exc))
             errors += 1
             continue
         except Exception as exc:
             # A bug in a rule must not look like "insecure" (exit 1) or stop
             # the remaining files from being checked.
-            _print_error(path, f"internal error ({type(exc).__name__}); please report this")
+            _print_note("error", path, f"internal error ({type(exc).__name__}); please report this")
             errors += 1
             continue
+        for note in analysis.notes:
+            _print_note("warning", path, note)
+        findings = analysis.findings
         kept = [f for f in findings if f.rule_id not in ignored]
         suppressed += len(findings) - len(kept)
         findings = kept

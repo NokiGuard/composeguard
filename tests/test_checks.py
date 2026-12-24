@@ -38,14 +38,15 @@ def test_bpf_capability_is_high(tmp_path: Path) -> None:
     assert findings and findings[0].severity is Severity.HIGH
 
 
-def test_setuid_capability_is_medium(tmp_path: Path) -> None:
+def test_setuid_capability_is_low(tmp_path: Path) -> None:
+    # A Docker default: adding it back after cap_drop: [ALL] is good practice.
     findings = _cap_findings(tmp_path, "SETUID")
-    assert findings and findings[0].severity is Severity.MEDIUM
+    assert findings and findings[0].severity is Severity.LOW
 
 
-def test_net_raw_capability_is_medium(tmp_path: Path) -> None:
+def test_net_raw_capability_is_low(tmp_path: Path) -> None:
     findings = _cap_findings(tmp_path, "NET_RAW")
-    assert findings and findings[0].severity is Severity.MEDIUM
+    assert findings and findings[0].severity is Severity.LOW
 
 
 def test_syslog_capability_is_low(tmp_path: Path) -> None:
@@ -318,8 +319,13 @@ def test_private_cgroup_clean(tmp_path: Path) -> None:
 # --- CG073: dangerous sysctls -----------------------------------------------------
 
 
-def test_unprivileged_port_start_zero_flagged(tmp_path: Path) -> None:
+def test_unprivileged_port_start_zero_is_dockers_default(tmp_path: Path) -> None:
     snippet = "    sysctls:\n      net.ipv4.ip_unprivileged_port_start: 0\n"
+    assert not _findings(tmp_path, snippet, "CG073")
+
+
+def test_forwarding_sysctl_is_low(tmp_path: Path) -> None:
+    snippet = "    sysctls:\n      net.ipv4.conf.all.forwarding: 1\n"
     findings = _findings(tmp_path, snippet, "CG073")
     assert findings and findings[0].severity is Severity.LOW
 

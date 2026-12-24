@@ -10,15 +10,28 @@ from composeguard.checks._values import scalar_str
 from composeguard.models import CheckFn, Finding, Severity
 
 _SECRET_KEY_PATTERN = re.compile(
-    r"(?i)(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)"
+    r"(?i)(password|passwd|passphrase|secret|credentials?"
+    r"|token(?![a-z])"  # not MAX_TOKENS or TOKENIZER
+    r"|(api|access|private|auth|encryption|app)[_-]?key"
+    r"|(?<![a-z])pass(?![a-z])"  # DB_PASS, not BYPASS or COMPASS
+    r"|(?<=[_-])pwd(?![a-z]))"  # MYSQL_PWD, not the shell's PWD
 )
 
-# Keys that point at a secret rather than hold one — POSTGRES_PASSWORD_FILE
-# is exactly the pattern we want people to use.
-_SECRET_REF_SUFFIX = re.compile(r"(?i)_(file|path|dir)$")
+# Keys that point at a secret or describe one, rather than hold it —
+# POSTGRES_PASSWORD_FILE is exactly the pattern we want people to use.
+_NOT_SECRET_SUFFIX = re.compile(
+    r"(?i)_(file|path|dir|url|uri|endpoint|name|type|length|ttl|lifetime|timeout"
+    r"|expir[a-z]*|age|days|hours|minutes|seconds|enabled|disabled|required)$"
+)
 
 # Values that are flags, not credentials (PASSWORD_AUTH=false, …).
-_FLAG_VALUES = frozenset({"true", "false", "yes", "no", "on", "off"})
+_FLAG_VALUES = frozenset(
+    {"true", "false", "yes", "no", "on", "off", "0", "1", "enabled", "disabled", "none"}
+)
+
+# '$$' is Compose's escape for a literal '$', so '$$ecret' is a plain value —
+# but '$$2b$$10$$…' and friends are password hashes.
+_ESCAPED_HASH = re.compile(r"^\$\$[A-Za-z0-9-]+\$")
 
 # scheme://user:password@host with a literal (non-interpolated) password.
 # The lookbehind pins the match to the start of the scheme; without it a long
@@ -27,25 +40,28 @@ _URL_CREDENTIALS = re.compile(
     r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:(?!\$)[^/\s@]+@"
 )
 
+# A token may follow a quote, 'Bearer ' or '://', but not other token characters.
+_LEFT_EDGE = r"(?<![A-Za-z0-9_-])"
+
 # Known token shapes. A value matching one of these is a confirmed-format
 # credential regardless of what the key is called — graded above the
 # key-name-only heuristic.
 _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("GitHub token", re.compile(r"^gh[pousr]_[A-Za-z0-9]{20,}")),
-    ("GitHub token", re.compile(r"^github_pat_[A-Za-z0-9_]{20,}")),
+    ("GitHub token", re.compile(_LEFT_EDGE + r"gh[pousr]_[A-Za-z0-9]{20,}")),
+    ("GitHub token", re.compile(_LEFT_EDGE + r"github_pat_[A-Za-z0-9_]{20,}")),
     ("AWS access key ID", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")),
     # Vendor-prefixed, or one unbroken run containing a digit — so hyphenated
     # names like 'sk-learn-model-server-production' don't match.
     (
         "API secret key",
         re.compile(
-            r"^sk-(?:(?:proj|ant|or|svcacct|admin)-[A-Za-z0-9_-]{20,}"
+            _LEFT_EDGE + r"sk-(?:(?:proj|ant|or|svcacct|admin)-[A-Za-z0-9_-]{20,}"
             r"|(?=[A-Za-z]*[0-9])[A-Za-z0-9]{20,})"
         ),
     ),
-    ("Slack token", re.compile(r"^xox[abposr]-")),
-    ("GitLab token", re.compile(r"^glpat-[A-Za-z0-9_-]{20,}")),
-    ("JWT", re.compile(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")),
+    ("Slack token", re.compile(_LEFT_EDGE + r"xox[abeposr]-")),
+    ("GitLab token", re.compile(_LEFT_EDGE + r"glpat-[A-Za-z0-9_-]{20,}")),
+    ("JWT", re.compile(_LEFT_EDGE + r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")),
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 )
 
@@ -74,7 +90,8 @@ def _iter_env(env: object) -> Iterator[tuple[str, str]]:
 def _looks_like_secret_key(key: str, value: str) -> bool:
     return (
         _SECRET_KEY_PATTERN.search(key) is not None
-        and _SECRET_REF_SUFFIX.search(key) is None
+        and _NOT_SECRET_SUFFIX.search(key) is None
+        and not value.startswith("/run/secrets/")
         and value.lower() not in _FLAG_VALUES
     )
 
@@ -82,8 +99,8 @@ def _looks_like_secret_key(key: str, value: str) -> bool:
 def _is_placeholder(value: str) -> bool:
     # ${VAR} and $VAR interpolations are resolved by compose, not literals.
     # (${VAR:-default} never gets here: the loader substitutes the default.)
-    # This also skips literal values that happen to start with '$' (e.g.
-    # bcrypt hashes) — accepted tradeoff to avoid noisy false positives.
+    if value.startswith("$$"):
+        return _ESCAPED_HASH.match(value) is not None
     return not value or value.startswith("$")
 
 

@@ -33,6 +33,14 @@ class Finding:
     service: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """Findings, plus notes about parts of the file that were not checked."""
+
+    findings: list[Finding]
+    notes: list[str]
+
+
 # A check inspects one service dict and returns zero or more findings.
 CheckFn = Callable[[str, dict[str, Any]], list[Finding]]
 

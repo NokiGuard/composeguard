@@ -60,15 +60,18 @@ _CAP_SEVERITY: dict[str, Severity] = {
     "BPF": Severity.HIGH,
     # Notable but narrower.
     "SYS_TIME": Severity.MEDIUM,
-    "DAC_OVERRIDE": Severity.MEDIUM,
     "AUDIT_CONTROL": Severity.MEDIUM,
-    "AUDIT_WRITE": Severity.MEDIUM,
+    "AUDIT_READ": Severity.MEDIUM,
     "PERFMON": Severity.MEDIUM,
-    "SYS_CHROOT": Severity.MEDIUM,
-    "SETUID": Severity.MEDIUM,
-    "SETGID": Severity.MEDIUM,
-    "NET_RAW": Severity.MEDIUM,
     "CHECKPOINT_RESTORE": Severity.MEDIUM,
+    # In Docker's default set, so adding them grants nothing extra. Usually
+    # seen after cap_drop: [ALL], which must not score worse than doing nothing.
+    "DAC_OVERRIDE": Severity.LOW,
+    "AUDIT_WRITE": Severity.LOW,
+    "SYS_CHROOT": Severity.LOW,
+    "SETUID": Severity.LOW,
+    "SETGID": Severity.LOW,
+    "NET_RAW": Severity.LOW,
     # Info-leak only (kernel log exposes pointers).
     "SYSLOG": Severity.LOW,
 }
@@ -119,8 +122,9 @@ def _has_no_new_privs(svc: dict[str, Any]) -> bool:
     for o in opts:
         if not isinstance(o, str):
             continue
-        normalized = o.replace(" ", "").lower()
-        if normalized in {"no-new-privileges:true", "no-new-privileges=true"}:
+        # Docker also accepts the bare name, and any Go boolean as the value.
+        normalized = o.replace(" ", "").replace("=", ":").lower()
+        if normalized in {"no-new-privileges" + v for v in ("", ":true", ":t", ":1")}:
             return True
     return False
 
@@ -209,9 +213,9 @@ def _check_uts(name: str, svc: dict[str, Any]) -> list[Finding]:
 
 
 def _check_container_namespace_sharing(name: str, svc: dict[str, Any]) -> list[Finding]:
-    """Flag network_mode / pid joined to another container's namespace."""
+    """Flag network_mode / pid / ipc joined to another container's namespace."""
     out: list[Finding] = []
-    for field in ("network_mode", "pid"):
+    for field in ("network_mode", "pid", "ipc"):
         value = svc.get(field)
         if isinstance(value, str) and value.startswith(("container:", "service:")):
             out.append(
@@ -230,10 +234,12 @@ def _check_container_namespace_sharing(name: str, svc: dict[str, Any]) -> list[F
 
 # Docker only accepts namespaced sysctls (net.*, IPC kernel.msg*/sem/shm*,
 # fs.mqueue.*), so escape-relevant kernel.* keys can never appear in a working
-# compose file. The flaggable set is deliberately tiny.
+# compose file. The flaggable set is deliberately tiny. Not included:
+# ip_unprivileged_port_start=0, which Docker already sets on every container.
 _DANGEROUS_SYSCTLS: dict[str, str] = {
-    "net.ipv4.ip_unprivileged_port_start": "0",
     "net.ipv4.ip_forward": "1",
+    "net.ipv4.conf.all.forwarding": "1",
+    "net.ipv6.conf.all.forwarding": "1",
 }
 
 

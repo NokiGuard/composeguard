@@ -15,31 +15,31 @@ The CLI's `--fail-on` defaults to `high`; CRITICAL outranks HIGH, so the default
 | CG001 | critical | `privileged: true` |
 | CG002 | high | `network_mode: host` |
 | CG003 | high | `pid: host` |
-| CG004 | critical / high / medium / low | dangerous Linux capabilities in `cap_add`. critical: SYS_ADMIN, ALL, SYS_MODULE; high: NET_ADMIN, SYS_PTRACE, SYS_RAWIO, SYS_BOOT, MAC_*, DAC_READ_SEARCH ("shocker" escape), BPF; medium: SYS_TIME, DAC_OVERRIDE, AUDIT_*, PERFMON, SYS_CHROOT, SETUID, SETGID, NET_RAW, CHECKPOINT_RESTORE; low: SYSLOG |
+| CG004 | critical / high / medium / low | dangerous Linux capabilities in `cap_add`. critical: SYS_ADMIN, ALL, SYS_MODULE; high: NET_ADMIN, SYS_PTRACE, SYS_RAWIO, SYS_BOOT, MAC_*, DAC_READ_SEARCH ("shocker" escape), BPF; medium: SYS_TIME, AUDIT_CONTROL, AUDIT_READ, PERFMON, CHECKPOINT_RESTORE; low: SYSLOG, and the ones Docker grants by default (DAC_OVERRIDE, AUDIT_WRITE, SYS_CHROOT, SETUID, SETGID, NET_RAW), so that adding them back after `cap_drop: [ALL]` doesn't score worse than doing nothing |
 | CG005 | high | `ipc: host` |
 | CG006 | low | missing `security_opt: no-new-privileges:true` |
 | CG007 | low | missing `read_only: true` |
 | CG008 | high | explicit `user: root` / `user: "0"` / `user: "0:0"` |
 | CG009 | high | `userns_mode: host` |
-| CG010 | medium | unpinned image (`:latest` or no tag; digests always pass). Skipped when `build:` is set — `image:` then just names the built result |
+| CG010 | medium | unpinned image (`:latest` or no tag; digests always pass). Skipped when `build:` is set — `image:` then just names the built result — and when the name or tag comes from a variable without a default |
 | CG011 | low | `cap_add` is set without `cap_drop: [ALL]` (defense-in-depth) |
 | CG020 | critical | container-engine socket exposure: docker.sock (`/var/run` and `/run` forms), containerd, podman, CRI-O, balena sockets, and parent-dir mounts (`/run`, `/var/run`, `/run/containerd`, …) that contain them. Socket filenames also match under any prefix, so rootless/per-user engines (`/run/user/1000/docker.sock`, `${XDG_RUNTIME_DIR}/…`, `~/.docker/run/docker.sock`) are caught. Also `use_api_socket: true`, and named volumes whose `driver_opts` bind one of these paths. Fires on read-only mounts too — ro does not block socket API calls |
-| CG021 | critical … low | mount of sensitive host path. `/` = critical writable / high ro; `/etc`, `/root`, `/var/lib/docker` = high (rw or ro); kernel/system paths (`/sys`, `/proc`, `/dev`, `/usr`, `/lib*`, `/sbin`, `/bin`, `/boot`) = high writable / medium read-only; `/var`, `/home` = medium writable / low read-only. Paths are lexically normalized first (`..`, `//`), and short-form mode is parsed as a comma list (`ro,z` is read-only). Named volumes with bind `driver_opts` are graded by their `device`; anonymous volumes (container path only) are not host mounts. Read-only mounts of `/etc/localtime`, `/etc/timezone`, `/etc/ssl/certs` and `/usr/share/zoneinfo` are not flagged |
+| CG021 | critical … low | mount of sensitive host path. `/` = critical writable / high ro; `/etc`, `/root`, `/var/lib/{docker,containerd,containers,kubelet}` = high (rw or ro); `/run/systemd` = high writable / medium ro; `/run/dbus` = medium; `/var/spool/cron` = high writable / low ro; kernel/system paths (`/sys`, `/proc`, `/dev`, `/usr`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/sbin`, `/bin`, `/boot`) = high writable / medium read-only; `/var`, `/home` (also bare `~` / `$HOME`, but not their subdirectories) = medium writable / low read-only. Paths are lexically normalized first (`..`, `//`), and short-form mode is parsed as a comma list (`ro,z` is read-only). Named volumes with bind `driver_opts` are graded by their `device`; anonymous volumes (container path only) are not host mounts. Read-only mounts of `/etc/localtime`, `/etc/timezone`, `/etc/ssl/certs` and `/usr/share/zoneinfo` are not flagged |
 | CG022 | critical / high / medium / low | host device passed via `devices:`, tiered: all of `/dev`, `/dev/mem`, `/dev/kmem`, `/dev/port` = critical; raw disks (`/dev/sd*`, `/dev/hd*`, `/dev/nvme*`, `/dev/vd*`, `/dev/xvd*`, `/dev/mapper/*`, `/dev/dm-*`, `/dev/loop*`, `/dev/md*`, `/dev/mmcblk*`, `/dev/disk/*`, `/dev/sg*`, `/dev/nbd*`, `/dev/zd*`, `/dev/bcache*`) = high; `/dev/kvm`, `/dev/net/tun`, `/dev/fuse` = medium; peripherals (`/dev/dri*`, `/dev/snd*`, `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/video*`, `/dev/usb*`, `/dev/bus/usb*`, `/dev/input*`, `/dev/hidraw*`, `/dev/nvidia*`, `/dev/serial/*`, `/dev/ttyS*`, `/dev/ttyAMA*`, `/dev/gpiomem`, `/dev/apex_*`) = low; anything else under `/dev/` = medium |
-| CG023 | critical / medium | `device_cgroup_rules`: type `a` or `*:*` major:minor = critical (all-device access with default CAP_MKNOD); any other rule = medium |
-| CG030 | medium | secret-looking env var key (PASSWORD/SECRET/TOKEN/API_KEY/etc.) with an inline value, or any env value embedding a password in a URL (`postgres://u:pw@db`). Keys ending `_FILE`/`_PATH`/`_DIR` (secret references) and flag values (`true`/`false`/`yes`/`no`/`on`/`off`) are not flagged. The default in `${VAR:-default}` is a committed literal, so it is checked. Other values starting with `$` (`${VAR}` or `$VAR` interpolation) are placeholders, not flagged — this also skips literal `$…` values like bcrypt hashes (accepted tradeoff). Suppressed when CG031 fires on the same var |
-| CG031 | high | env value matching a known token shape regardless of key name: GitHub (`gh[pousr]_`, `github_pat_`), AWS key IDs (`AKIA`/`ASIA`), `sk-…` API keys (vendor-prefixed or an unbroken run with a digit, so `sk-learn-…` is not one), Slack `xox*`, GitLab `glpat-`, JWTs, PEM private-key blocks |
+| CG023 | critical / high / medium | `device_cgroup_rules`: type `a` or `*:*` major:minor = critical (all-device access with default CAP_MKNOD), or the raw memory devices (`c 1:1`, `1:2`, `1:4`, `1:*`) = critical; readable or writable block devices = high; any other rule = medium |
+| CG030 | medium | secret-looking env var key (PASSWORD/SECRET/TOKEN/API_KEY/etc.) with an inline value, or any env value embedding a password in a URL (`postgres://u:pw@db`). Keys that point at or describe a secret (`_FILE`, `_URL`, `_NAME`, `_LENGTH`, `_EXPIRE…`, `MAX_TOKENS`, …), values under `/run/secrets/` and flag values (`true`, `0`, `enabled`, …) are not flagged. The default in `${VAR:-default}` is a committed literal, so it is checked. Other values starting with `$` (`${VAR}` or `$VAR` interpolation) are placeholders, not flagged — `$$` is Compose's escape for a literal `$`, so `$$ecret` is flagged, but escaped hashes (`$$2b$$…`) are not. Suppressed when CG031 fires on the same var |
+| CG031 | high | env value matching a known token shape regardless of key name: GitHub (`gh[pousr]_`, `github_pat_`), AWS key IDs (`AKIA`/`ASIA`), `sk-…` API keys (vendor-prefixed or an unbroken run with a digit, so `sk-learn-…` is not one), Slack `xox*`, GitLab `glpat-`, JWTs, PEM private-key blocks. Matched anywhere in the value (`Bearer …`, `https://token@host`) |
 | CG032 | high / medium | same secret detection applied to `build.args` (token shape = high, key-name or URL-password match = medium) — build args are baked into image layers |
-| CG040 | medium | port published to all interfaces: no `host_ip`, `0.0.0.0`, or IPv6 `::` (short form `":::8080:80"` included; bracketed hosts like `[::1]` parse correctly) |
-| CG050 | low | no memory or CPU limit set |
+| CG040 | medium | port published to all interfaces: no `host_ip`, `0.0.0.0`, or IPv6 `::` (short form `":::8080:80"` included; bracketed hosts like `[::1]` parse correctly). Skipped under `network_mode: host`, where Docker discards published ports |
+| CG050 | low | no memory or CPU limit set (a limit of `0` means unlimited) |
 | CG051 | low | `oom_kill_disable: true` |
 | CG052 | low | `logging: { driver: none }` (audit-trail loss) |
-| CG060 | high | `security_opt` disables AppArmor (`apparmor=unconfined`) or seccomp (`seccomp=unconfined`) |
-| CG061 | high | `security_opt` disables SELinux label confinement (`label:disable` / `label=disable`) |
+| CG060 | high | `security_opt` disables AppArmor (`apparmor=unconfined`) or seccomp (`seccomp=unconfined`), or unmasks `/proc` and `/sys` (`systempaths=unconfined`) |
+| CG061 | high | `security_opt` disables SELinux label confinement (`label:disable` / `label=disable`, or the unconfined type `label=type:spc_t`) |
 | CG070 | high | `cgroup: host` |
 | CG071 | medium | `uts: host` |
-| CG072 | medium | `network_mode:` or `pid:` joined to another container (`container:…` / `service:…`) |
-| CG073 | low | dangerous-but-namespaced sysctls: `net.ipv4.ip_unprivileged_port_start=0`, `net.ipv4.ip_forward=1`. Deliberately tiny set — Docker rejects non-namespaced sysctls, so `kernel.*` escape vectors can't appear in a working compose file |
+| CG072 | medium | `network_mode:`, `pid:` or `ipc:` joined to another container (`container:…` / `service:…`) |
+| CG073 | low | dangerous-but-namespaced sysctls: `net.ipv4.ip_forward=1`, `net.ipv4.conf.all.forwarding=1`, `net.ipv6.conf.all.forwarding=1`. `ip_unprivileged_port_start=0` is Docker's own default, so it isn't flagged. Deliberately tiny set — Docker rejects non-namespaced sysctls, so `kernel.*` escape vectors can't appear in a working compose file |
 
 `pre_start` steps are checked like services, reported as `service.pre_start[N]`, except for CG006/CG007/CG008/CG011/CG050: steps inherit whatever they don't declare, and running as root is the usual reason to have one.
 
@@ -82,7 +82,7 @@ Single-purpose CLI; the core is small.
 src/composeguard/
 ├── cli.py        # argparse, exit-code logic, --fail-on threshold, --ignore, ANSI coloring
 ├── models.py     # Severity, Finding, CheckFn type alias
-├── loader.py     # Compose-aware safe YAML: !reset/!override, duplicate keys, multi-doc merge, ${VAR:-default}
+├── loader.py     # Compose-aware safe YAML: !reset/!override, duplicate keys, multi-doc merge, same-file extends, ${VAR:-default}
 ├── analyzer.py   # file reading + orchestration loop (services, pre_start steps, project checks); re-exports Severity/Finding
 └── checks/       # one module per rule band, each exposing a CHECKS tuple
     ├── __init__.py   # ALL_CHECKS (per service) and ALL_PROJECT_CHECKS (whole document)
@@ -96,7 +96,7 @@ src/composeguard/
     └── sandbox.py    # CG060-CG061
 ```
 
-`analyzer.analyze_file(path)` is the single entry point used by `cli.main`. It returns `list[Finding]`; each `Finding` has a stable `rule_id` (`CG###`), a `Severity`, a `message`, and a service name. Import `Severity`/`Finding` from `composeguard.analyzer` (backwards-compatible re-export) or `composeguard.models`. The CLI exits 1 when any finding meets or exceeds `--fail-on` (default `high`), and 2 when any input file could not be analyzed (missing, unreadable, invalid YAML, no services) — this is the contract callers (CI users) depend on, so don't break it without bumping the major version.
+`analyzer.analyze(path)` is the entry point used by `cli.main`. It returns an `Analysis`: the findings, plus notes about config that wasn't checked (`include:`, and `extends:` from another file), which the CLI prints as warnings without changing the exit code. `analyze_file(path)` returns just the `list[Finding]`; each `Finding` has a stable `rule_id` (`CG###`), a `Severity`, a `message`, and a service name. Import `Severity`/`Finding` from `composeguard.analyzer` (backwards-compatible re-export) or `composeguard.models`. The CLI exits 1 when any finding meets or exceeds `--fail-on` (default `high`), and 2 when any input file could not be analyzed (missing, unreadable, invalid YAML, no services) — this is the contract callers (CI users) depend on, so don't break it without bumping the major version.
 
 ## Security invariants (do not violate)
 

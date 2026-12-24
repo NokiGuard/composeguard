@@ -45,16 +45,20 @@ def _check_ports(name: str, svc: dict[str, Any]) -> list[Finding]:
     raw = svc.get("ports") or []
     if not isinstance(raw, list):
         return []
+    if svc.get("network_mode") == "host":
+        return []  # Docker discards published ports here; CG002 covers the exposure
     out: list[Finding] = []
     for p in raw:
         ip = _port_host_ip(p)
         if ip is None or ip in _BIND_ALL:
+            advice = (
+                "set 'host_ip: 127.0.0.1'" if isinstance(p, dict) else "use a '127.0.0.1:' prefix"
+            )
             out.append(
                 Finding(
                     "CG040",
                     Severity.MEDIUM,
-                    f"port {_port_label(p)} published on all interfaces "
-                    "(use a '127.0.0.1:' prefix)",
+                    f"port {_port_label(p)} published on all interfaces ({advice})",
                     name,
                 )
             )
