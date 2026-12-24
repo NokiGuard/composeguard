@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-24)
+
+39 rules, up from 28.
+
+**Before upgrading in CI:** some files that used to exit `0` now exit `2`, and
+the new high and critical rules can fail a build that used to pass. Use
+`--ignore` for the ones you accept.
 
 ### Changed: exit codes
 
@@ -21,7 +27,6 @@
 - `pre_start` init containers are now checked.
 - Passing through all of `/dev` is critical, device paths are normalised, and
   SD cards, `/dev/disk/*` and other raw disks are high (CG022).
-
 - Secret names such as `DB_PASS`, `MYSQL_PWD`, `TS_AUTHKEY` and
   `ENCRYPTION_KEY`; tokens inside a longer value (`Bearer …`); and passwords
   starting with an escaped `$$` (CG030, CG031).
