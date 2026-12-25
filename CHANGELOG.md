@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- Ignore a rule for one service: `--ignore CG020:portainer`.
+- `.composeguard.yml` in the current directory lists accepted findings, each
+  with a reason. See `docs/ignoring-findings.md`. `--config` picks another file
+  and `--no-config` turns it off.
+- `--explain CG020` says what a rule means and how to fix it, and
+  `--list-rules` lists them all.
+- Folders can be checked: `composeguard ~/docker` finds the Compose files in it.
+- `-` reads standard input, so the combined result of `include:`, `extends:`
+  and override files can be checked with
+  `docker compose config --no-interpolate | composeguard -`.
+
+## 0.5.0 (2026-12-24)
+
+39 rules, up from 28.
+
+**Before upgrading in CI:** some files that used to exit `0` now exit `2`, and
+the new high and critical rules can fail a build that used to pass. Use
+`--ignore` for the ones you accept.
+
 ### Changed: exit codes
 
 - **Files with nothing to check now exit `2` instead of `0`.** This covers
@@ -21,7 +42,6 @@
 - `pre_start` init containers are now checked.
 - Passing through all of `/dev` is critical, device paths are normalised, and
   SD cards, `/dev/disk/*` and other raw disks are high (CG022).
-
 - Secret names such as `DB_PASS`, `MYSQL_PWD`, `TS_AUTHKEY` and
   `ENCRYPTION_KEY`; tokens inside a longer value (`Bearer …`); and passwords
   starting with an escaped `$$` (CG030, CG031).
@@ -56,6 +76,21 @@
 
 ### Added
 
+- **CG024** (high): credentials such as `~/.ssh`, `~/.aws` and `~/.kube`
+  mounted into a container.
+- **CG033** (high/medium): secrets in commands, health checks, lifecycle hooks,
+  inline configs and network-share mount options.
+- **CG034** (medium): default and well-known passwords, including
+  `${DB_PASSWORD:-changeme}`.
+- **CG041** (high/medium): authentication switched off.
+- **CG042** (critical/high/medium): the Docker API served over TCP.
+- **CG012** (medium): builds from a remote source that isn't pinned.
+- **CG013** (medium/low): `include:` or `extends:` from a remote source.
+- **CG014** (high/medium): `provider:` programs, which run on the host.
+- **CG025** (medium): shared mount propagation.
+- **CG062** (high/medium): builds that run privileged or on the host network.
+- **CG074** (high): privileged lifecycle hooks.
+- Top-level `jobs:` (Compose 5.8) are checked like services.
 - `!reset`, `!override` and multi-document files are supported.
 - A warning when a file uses `include:`, or `extends:` from another file,
   because those files aren't checked. The exit code doesn't change.

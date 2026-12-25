@@ -272,6 +272,30 @@ def _check_sysctls(name: str, svc: dict[str, Any]) -> list[Finding]:
     return out
 
 
+# --- CG074: privileged lifecycle hooks -------------------------------------------
+
+
+def _check_privileged_hooks(name: str, svc: dict[str, Any]) -> list[Finding]:
+    """Flag post_start / pre_stop hooks that run like `docker exec --privileged`.
+
+    `user: root` on a hook is not flagged: Docker documents it as intended use.
+    """
+    out: list[Finding] = []
+    for field in ("post_start", "pre_stop"):
+        hooks = svc.get(field)
+        for index, hook in enumerate(hooks if isinstance(hooks, list) else ()):
+            if isinstance(hook, dict) and is_true(hook.get("privileged")):
+                out.append(
+                    Finding(
+                        "CG074",
+                        Severity.HIGH,
+                        f"{field}[{index}] runs its command with every capability",
+                        name,
+                    )
+                )
+    return out
+
+
 CHECKS: tuple[CheckFn, ...] = (
     _check_privileged,
     _check_namespaces,
@@ -285,4 +309,5 @@ CHECKS: tuple[CheckFn, ...] = (
     _check_uts,
     _check_container_namespace_sharing,
     _check_sysctls,
+    _check_privileged_hooks,
 )

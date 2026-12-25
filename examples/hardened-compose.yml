@@ -53,6 +53,9 @@ services:
     cpus: 2.0
     ports:
       - "127.0.0.1:8096:8096"
+    volumes:
+      # rslave: sees drives mounted on the host, but can't mount onto it.
+      - /mnt/media:/media:rslave
     # For hardware transcoding, add:
     #   devices:
     #     - /dev/dri:/dev/dri
@@ -93,3 +96,40 @@ services:
     cpus: 1.0
     # SELinux stays enabled (no label=disable), and the service keeps its
     # own network namespace instead of joining the db's.
+
+  cache:
+    image: redis@sha256:5555555555555555555555555555555555555555555555555555555555555555
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    # The password is in a mounted config file, not on the command line where
+    # `docker inspect` and `ps` show it.
+    command: redis-server /usr/local/etc/redis/redis.conf
+    volumes:
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+
+  builder:
+    image: docker@sha256:6666666666666666666666666666666666666666666666666666666666666666
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+    # No published API port: reach the engine over SSH (`docker context`) or
+    # with TLS on 2376. One single-purpose deploy key instead of all of ~/.ssh.
+    volumes:
+      - ./deploy_key:/run/keys/deploy_key:ro
+
+  # A normal container instead of a `provider` script that runs on the host.
+  tunnel:
+    image: cloudflare/cloudflared@sha256:7777777777777777777777777777777777777777777777777777777777777777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
