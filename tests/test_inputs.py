@@ -69,6 +69,16 @@ def test_scans_a_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert "across 2 file(s)" in out
 
 
+def test_leading_dot_slash_is_not_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _tree(tmp_path, "compose.yml")
+    monkeypatch.chdir(tmp_path)
+    for argument in ("./compose.yml", "compose.yml", "."):
+        main([argument])
+        assert " compose.yml::app  CG001" in capsys.readouterr().out
+
+
 def test_folder_without_compose_files_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

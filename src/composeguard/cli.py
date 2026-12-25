@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     ignored_by_flag = 0
     ignored_by_config = 0
     for path in files:
-        label = "<stdin>" if path == _STDIN else path
+        label = "<stdin>" if path == _STDIN else str(Path(path))  # ./a.yml is shown as a.yml
         try:
             analysis = _analyze(path)
             resolved = None if path == _STDIN else Path(path).resolve()

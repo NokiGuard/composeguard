@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-25)
+
+No rule changes: the same file gives the same findings as in 0.5.0, unless you
+add a `.composeguard.yml`.
 
 ### Added
 
